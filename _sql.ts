@@ -30,7 +30,17 @@ function serverArgs(): { command: string; args: string[] } {
   return { command: s.command, args: s.args };
 }
 
+/** DDL goes through apply_migration so Supabase records it, rather than
+ *  through execute_sql, which leaves no trace that the schema moved. */
+export async function migrate(name: string, query: string): Promise<unknown> {
+  return run("apply_migration", { project_id: PROJECT_ID, name, query });
+}
+
 export async function sql(query: string): Promise<unknown> {
+  return run("execute_sql", { project_id: PROJECT_ID, query });
+}
+
+async function run(tool: string, toolArgs: Record<string, unknown>): Promise<unknown> {
   const { command, args } = serverArgs();
   const child = spawn(command, args, {
     stdio: ["pipe", "pipe", "pipe"],
@@ -85,10 +95,7 @@ export async function sql(query: string): Promise<unknown> {
     if (init.error) throw new Error(`initialize: ${init.error.message}`);
     notify("notifications/initialized");
 
-    const res = await send("tools/call", {
-      name: "execute_sql",
-      arguments: { project_id: PROJECT_ID, query },
-    });
+    const res = await send("tools/call", { name: tool, arguments: toolArgs });
     if (res.error) throw new Error(res.error.message);
 
     // The server returns the rows as text inside a content block.
@@ -125,6 +132,12 @@ export async function sql(query: string): Promise<unknown> {
 async function main() {
   const arg = process.argv[2];
   if (!arg) { console.error('usage: npx tsx _sql.ts "select 1" | --file q.sql'); process.exit(1); }
+  if (arg === "--migration") {
+    const name = process.argv[3];
+    const q = fs.readFileSync(process.argv[4], "utf8");
+    console.log(JSON.stringify(await migrate(name, q), null, 2));
+    return;
+  }
   const query = arg === "--file" ? fs.readFileSync(process.argv[3], "utf8") : arg;
   const rows = await sql(query);
   console.log(typeof rows === "string" ? rows : JSON.stringify(rows, null, 2));
