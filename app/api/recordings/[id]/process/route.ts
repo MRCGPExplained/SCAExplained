@@ -887,7 +887,7 @@ export async function POST(req: Request, { params }: RouteParams) {
       // which is what makes this layer authoritative rather than another nudge.
       const caseAnswers = Array.isArray(grades.case_checks) ? grades.case_checks : [];
       const caseOutcome = caseRules.length
-        ? applyCaseRules(skillAdjusted, caseAnswers, caseRules)
+        ? applyCaseRules(skillAdjusted, baseline, caseAnswers, caseRules)
         : null;
       const finalGrades = caseOutcome?.final ?? skillAdjusted;
 

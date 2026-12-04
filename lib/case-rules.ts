@@ -131,8 +131,36 @@ function rank(grade: Grade): number {
  * Among ceilings the lowest wins and among floors the highest, which is what
  * "worst wins" means once both directions exist.
  */
+/**
+ * @param grades   the skill-adjusted grades — what a domain with no rule keeps
+ * @param baseline the model's own grades, before the skill layer — what a
+ *                 rule is measured against
+ *
+ * TWO INPUTS BECAUSE OF THE DOUBLE COUNT. A ceiling only ever lowers, and it
+ * used to be applied to the skill-adjusted grade, so a domain the skill layer
+ * had already pushed BELOW the ceiling came out below it: the model said F,
+ * the skills demoted to CF, the rule said "no better than F", and
+ * rank(F) < rank(CF) is false so nothing happened. The examiner wrote "cap at
+ * F" and the candidate got a Clear Fail, in about 40% of runs on the stations
+ * that carry rules.
+ *
+ * It is a double count rather than bad luck: the behaviour that fires a rule
+ * is the same behaviour its domain's skills score, so one fault is charged
+ * twice — once statistically, once by the examiner's ruling.
+ *
+ * So a rule is now measured against the BASELINE. The call site has always
+ * said this layer is "authoritative rather than another nudge" and that the
+ * examiner "outranks both the model's own grade and the skill modulation";
+ * applying it on top of the skill modulation let that modulation survive
+ * underneath. On a domain where a rule fires, the examiner's ruling is the
+ * answer. Domains with no rule are untouched and keep their adjustment.
+ *
+ * Only ceilings change behaviour. Floors raise, so reaching them from the
+ * baseline or from a demoted grade lands in the same place.
+ */
 export function applyCaseRules(
   grades: Record<DomainKey, Grade | null>,
+  baseline: Record<DomainKey, Grade | null>,
   answers: CaseRuleAnswer[],
   rules: CaseRule[]
 ): CaseRulesOutcome {
@@ -158,7 +186,10 @@ export function applyCaseRules(
   });
 
   for (const domain of DOMAINS) {
-    const before = grades[domain];
+    // The model's grade, not the skill-adjusted one. See the note above:
+    // measuring a ceiling against a grade the skill layer already lowered is
+    // what charged one fault twice.
+    const before = baseline[domain] ?? grades[domain];
 
     // Fires only on an exact match. A missing answer, a hedge, or anything the
     // model phrased its own way fires nothing: a rule that can force a fail
