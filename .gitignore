@@ -54,3 +54,11 @@ GIT PUSH BLABWORKS.txt
 # Grading-settings backups: prompts and all 246 stations marking notes.
 # Durable copies belong off the repo, not in its history.
 backups/
+
+# Scratch files holding real consultation transcripts. The harnesses
+# (_equivalence.ts and friends) are committed deliberately as the record of
+# how the grading was measured; the patient dialogue they read is not, and
+# must not be. Untracked was not enough — one `git add -A` away from the
+# history, and the harnesses importing them already broke a deploy.
+_fixture*.ts
+_sweep*.md

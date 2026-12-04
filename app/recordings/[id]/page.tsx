@@ -15,8 +15,6 @@ import { ReportRead } from "@/app/components/ReportRead";
 import { isUnreadReport } from "@/lib/inbox";
 import { recordingRole } from "@/lib/recording-roles";
 import { TrialUpsell, TrialFeedbackAnchor } from "@/app/recordings/TrialUpsell";
-import { ManagementReviewTable } from "@/app/recordings/ManagementReviewTable";
-import type { ReviewRow } from "@/lib/management-review";
 
 const NAVY = "#333333";
 
@@ -131,7 +129,6 @@ type RecordingDetail = {
   doctor_user_id: string;
   observer_user_ids: string[] | null;
   is_trial: boolean;
-  management_review: ReviewRow[] | null;
   examiners: { name: string } | null;
 };
 
@@ -461,7 +458,10 @@ export default async function RecordingDetailPage({
           >
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <span>
-                <strong>AI review complete.</strong> This is provisional. Submit it to get GP-reviewed feedback (uses 1 of your GP reviews).
+                <strong>AI review complete.</strong> This is provisional. AI can
+                struggle to judge a consultation where you reached the same place
+                by a different route, so if you disagree with anything here, tell
+                us — or submit it for GP review (uses 1 of your GP reviews).
               </span>
               <SubmitForReviewButton recordingId={rec.id} stationTitle={rec.station_title} creditsRemaining={gpCreditsRemaining} />
             </div>
@@ -627,18 +627,6 @@ export default async function RecordingDetailPage({
           </div>
         )}
 
-        {/*
-          Shown until the GP review comes back, then gone.
-
-          The table exists to prompt a judgement. Once a reviewer has made
-          that judgement and sent their report, it has been acted on, and
-          leaving it up would only muddy what they concluded — the candidate
-          would be reading "a human should consider these" underneath a
-          human's considered verdict.
-        */}
-        {rec.management_review?.length && !rec.sent_to_candidate_at ? (
-          <ManagementReviewTable rows={rec.management_review} />
-        ) : null}
 
         {/* Where the trial upsell is allowed to interrupt: everything above
             is the specific feedback, so a reader who has passed this point
