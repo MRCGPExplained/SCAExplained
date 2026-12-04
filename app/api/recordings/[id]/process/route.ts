@@ -4,6 +4,7 @@ import { withoutEmDashes } from "@/lib/prose";
 import { gpRequested, statusAfterGrading, type GpColumns } from "@/lib/recording-state";
 import { DEFAULT_GRADING_GUIDANCE, buildOutputContract, buildOutputSchema } from "@/lib/ai-defaults";
 import { loadCaseRules, applyCaseRules, buildCaseRulesPrompt, buildCaseRulesOutputContract, buildAlignmentPrompt, type CaseRule, type CaseRuleAnswer, type FiredRule } from "@/lib/case-rules";
+import { findEquivalences, type Equivalence } from "@/lib/equivalence";
 import { findTranscriptQuotes, quotesTranscript, buildQuoteRepairPrompt, type RepairTarget } from "@/lib/transcript-quotes";
 import {
   buildSkillFrameworkPrompt,
@@ -969,6 +970,37 @@ export async function POST(req: Request, { params }: RouteParams) {
         focus: repaired.focus_for_next_time ?? aligned.focus_for_next_time ?? grades.focus_for_next_time,
       };
 
+      /*
+        Different routes to the same place, for the report only.
+
+        Only on a failed Clinical Management, because that is the grade a
+        marksheet written as one ideal plan is most likely to have been
+        harsh about, and the only one where "they did something else" is
+        worth a candidate's attention.
+
+        It CANNOT change the grade. finalGrades is already settled above and
+        nothing below touches it. That is what makes this safe to run
+        unsupervised: three rounds of measurement said the judgement is not
+        good enough to lift a band on its own, and perfectly good enough to
+        put in front of a human who can weigh it.
+
+        Failures are swallowed inside findEquivalences. A broken call here
+        costs the candidate a box, never a report.
+      */
+      let equivalences: Equivalence[] = [];
+      if (finalGrades.clinical_management === "F" || finalGrades.clinical_management === "CF") {
+        equivalences = await findEquivalences({
+          apiKey: process.env.ANTHROPIC_API_KEY!,
+          model: gradingModel,
+          management: station?.management ?? null,
+          stationContext,
+          transcript: transcriptFormatted,
+        });
+        if (equivalences.length) {
+          console.log("[equivalence]", recordingId, equivalences.length, "of", (station?.management ?? []).length, "items");
+        }
+      }
+
       const finalSkillAnswers: SkillAnswer[] = skillAnswers.map((a) => ({
         ...a,
         comment: repaired[skillCommentKey(a.skill)] ?? aligned[skillCommentKey(a.skill)] ?? a.comment,
@@ -1087,6 +1119,9 @@ export async function POST(req: Request, { params }: RouteParams) {
         skills_assessment: adjusted
           ? { skills: finalSkillAnswers, outcomes: adjusted.outcomes }
           : null,
+        // Null unless Clinical Management failed AND something was found, so
+        // the report can show the box on exactly the rows that have one.
+        equivalences: equivalences.length ? equivalences : null,
         case_rules_fired: caseOutcome?.fired.length ? caseOutcome.fired : null,
         // Every rule considered, firing or not. The report still shows only
         // what fired; this is what makes "why did it not fire this time"
