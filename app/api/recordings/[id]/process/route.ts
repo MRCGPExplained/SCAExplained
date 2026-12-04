@@ -4,7 +4,7 @@ import { withoutEmDashes } from "@/lib/prose";
 import { gpRequested, statusAfterGrading, type GpColumns } from "@/lib/recording-state";
 import { DEFAULT_GRADING_GUIDANCE, buildOutputContract, buildOutputSchema } from "@/lib/ai-defaults";
 import { loadCaseRules, applyCaseRules, buildCaseRulesPrompt, buildCaseRulesOutputContract, buildAlignmentPrompt, type CaseRule, type CaseRuleAnswer, type FiredRule } from "@/lib/case-rules";
-import { findEquivalences, type Equivalence } from "@/lib/equivalence";
+import { buildManagementReview, type ReviewRow } from "@/lib/management-review";
 import { findTranscriptQuotes, quotesTranscript, buildQuoteRepairPrompt, type RepairTarget } from "@/lib/transcript-quotes";
 import {
   buildSkillFrameworkPrompt,
@@ -971,33 +971,33 @@ export async function POST(req: Request, { params }: RouteParams) {
       };
 
       /*
-        Different routes to the same place, for the report only.
+        Expected action against action taken, for the report only.
 
-        Only on a failed Clinical Management, because that is the grade a
-        marksheet written as one ideal plan is most likely to have been
-        harsh about, and the only one where "they did something else" is
-        worth a candidate's attention.
+        Only on a failed Clinical Management: that is the grade a marksheet
+        written as one ideal plan is most likely to have been harsh about,
+        and the only one where what the candidate did instead is worth
+        anybody's attention.
 
-        It CANNOT change the grade. finalGrades is already settled above and
-        nothing below touches it. That is what makes this safe to run
-        unsupervised: three rounds of measurement said the judgement is not
-        good enough to lift a band on its own, and perfectly good enough to
-        put in front of a human who can weigh it.
+        It CANNOT change the grade — finalGrades is settled above and
+        nothing below touches it — and it CLAIMS nothing. It lists what was
+        expected and what was said, and asks a human to judge. Five earlier
+        designs made the judgement themselves and the best of them was right
+        about half the time.
 
-        Failures are swallowed inside findEquivalences. A broken call here
-        costs the candidate a box, never a report.
+        Failures are swallowed inside buildManagementReview. A broken call
+        here costs the candidate a table, never a report.
       */
-      let equivalences: Equivalence[] = [];
+      let managementReview: ReviewRow[] = [];
       if (finalGrades.clinical_management === "F" || finalGrades.clinical_management === "CF") {
-        equivalences = await findEquivalences({
+        managementReview = await buildManagementReview({
           apiKey: process.env.ANTHROPIC_API_KEY!,
           model: gradingModel,
           management: station?.management ?? null,
           stationContext,
           transcript: transcriptFormatted,
         });
-        if (equivalences.length) {
-          console.log("[equivalence]", recordingId, equivalences.length, "of", (station?.management ?? []).length, "items");
+        if (managementReview.length) {
+          console.log("[management-review]", recordingId, managementReview.length, "rows of", (station?.management ?? []).length, "items");
         }
       }
 
@@ -1120,8 +1120,8 @@ export async function POST(req: Request, { params }: RouteParams) {
           ? { skills: finalSkillAnswers, outcomes: adjusted.outcomes }
           : null,
         // Null unless Clinical Management failed AND something was found, so
-        // the report can show the box on exactly the rows that have one.
-        equivalences: equivalences.length ? equivalences : null,
+        // the report shows the table on exactly the rows that have one.
+        management_review: managementReview.length ? managementReview : null,
         case_rules_fired: caseOutcome?.fired.length ? caseOutcome.fired : null,
         // Every rule considered, firing or not. The report still shows only
         // what fired; this is what makes "why did it not fire this time"

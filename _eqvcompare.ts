@@ -8,7 +8,7 @@
  */
 import fs from "fs";
 import { sql } from "./_sql";
-import { managementCriteria, isSafetyCritical } from "./lib/equivalence";
+import { managementCriteria, isSafetyCritical } from "./lib/management-review";
 
 const env = Object.fromEntries(
   fs.readFileSync(".env.local", "utf8").split(/\r?\n/)

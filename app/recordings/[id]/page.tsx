@@ -15,8 +15,8 @@ import { ReportRead } from "@/app/components/ReportRead";
 import { isUnreadReport } from "@/lib/inbox";
 import { recordingRole } from "@/lib/recording-roles";
 import { TrialUpsell, TrialFeedbackAnchor } from "@/app/recordings/TrialUpsell";
-import { EquivalenceNote } from "@/app/recordings/EquivalenceNote";
-import type { Equivalence } from "@/lib/equivalence";
+import { ManagementReviewTable } from "@/app/recordings/ManagementReviewTable";
+import type { ReviewRow } from "@/lib/management-review";
 
 const NAVY = "#333333";
 
@@ -131,7 +131,7 @@ type RecordingDetail = {
   doctor_user_id: string;
   observer_user_ids: string[] | null;
   is_trial: boolean;
-  equivalences: Equivalence[] | null;
+  management_review: ReviewRow[] | null;
   examiners: { name: string } | null;
 };
 
@@ -627,10 +627,17 @@ export default async function RecordingDetailPage({
           </div>
         )}
 
-        {/* Different routes to the same place. Null on every row where
-            Clinical Management passed, or where nothing was found. */}
-        {rec.equivalences?.length ? (
-          <EquivalenceNote items={rec.equivalences} isDoctor={isDoctor} />
+        {/*
+          Shown until the GP review comes back, then gone.
+
+          The table exists to prompt a judgement. Once a reviewer has made
+          that judgement and sent their report, it has been acted on, and
+          leaving it up would only muddy what they concluded — the candidate
+          would be reading "a human should consider these" underneath a
+          human's considered verdict.
+        */}
+        {rec.management_review?.length && !rec.sent_to_candidate_at ? (
+          <ManagementReviewTable rows={rec.management_review} />
         ) : null}
 
         {/* Where the trial upsell is allowed to interrupt: everything above

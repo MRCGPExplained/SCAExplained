@@ -15,7 +15,7 @@
  */
 import fs from "fs";
 import { sql } from "./_sql";
-import { managementCriteria } from "./lib/equivalence";
+import { managementCriteria } from "./lib/management-review";
 
 const env = Object.fromEntries(
   fs.readFileSync(".env.local", "utf8").split(/\r?\n/)
