@@ -94,33 +94,13 @@ Sonnet is markedly more consistent per skill and writes better comments. It is
   agreement, diff two prompt versions. Worth building once there are ~20–30
   graded consultations; the corpus is about five today.
 
-## Scratch files (`_*.ts`, repo root)
+## Scratch files (untracked, repo root)
 
-The harnesses that produced every number above. They read
-`ANTHROPIC_API_KEY` from `.env.local`.
-
-**Committed**, because they are the record of how the grading was measured:
-`_sql.ts` (talks to the Supabase MCP server directly, over stdio, because
-Claude Code's own connection to it times out), `_policy.ts`,
-`_stability.ts`, `_runreview.ts`, and the round-by-round harnesses
-`_mitigation.ts`, `_tailoring.ts`, `_equivalence*.ts`, `_eqvinspect.ts`,
-`_eqvcompare.ts`, `_twopass.ts`, `_robotic.ts`, `_coverage.ts`,
-`_doublecount.ts`.
-
-**Never committed**: `_fixture*.ts`. They hold real consultation
-transcripts. Gitignored as of 4 Dec 2026 — being merely untracked was not
-enough, and it cost a day: the harnesses that import them *were* committed,
-the deploy's checkout had no fixtures, `tsc` failed on a module it could
-not find, and every push for a day was rejected while production sat on a
-commit from 23 November.
-
-That is why `tsconfig.json` excludes `_*.ts`. Nothing the site serves
-imports them, so type-checking them buys the build nothing and can cost it
-everything. The consequence is that they are not type-checked at all — run
-them to find out if they still work.
-
-The older harnesses have transcripts pasted into their fixtures rather than
-querying; the newer ones go through `_sql.ts` and need nothing pasted.
+`_fixture*.ts`, `_report.ts`, `_hs.ts`, `_sonnet.ts`, `_vote.ts`, `_full.ts`,
+`_one.ts`, `_arch.ts` — throwaway harnesses that produced every number above.
+They read `ANTHROPIC_API_KEY` from `.env.local` and have transcripts pasted in,
+because there are no Supabase credentials locally. Keep them until the real
+harness exists; delete freely otherwise.
 
 ## Mitigation layer — question stability (4 Dec 2026)
 
@@ -306,12 +286,13 @@ Precision never got past about one in two. **Asking a model whether an
 alternative route is good enough is the same class of question as asking it
 to grade, and it is not reliable at either.**
 
-## Round 5 — report it, do not judge it
+## Round 5 — report it, do not judge it. This is what ships.
 
 What survived was the content, with the claim removed. Two passes, no grade
 change, no assertion:
 
-- **Pass A**: did the doctor do this item of expected management?
+- **Pass A**: did the doctor do this item of expected management? Part of
+  it is no.
 - **Pass B**, on the items that came back no: did they say anything that
   *relates* to it? Quote it. Explicitly: do not decide whether it was good
   enough.
@@ -325,108 +306,45 @@ Relevance is a question the model can answer. Sufficiency is not. A wrong
 relevance costs a reviewer two seconds; a wrong sufficiency claim tells a
 candidate something false about their own consultation.
 
-## Round 6 — what the first real consultation showed
+## Round 6 — tried, measured, and reverted on 4 Dec 2026
 
-Backfilled onto station 139 and looked at. All three rows were near-misses,
-and all three read as outright omissions:
+Worth recording because it cost a day and the measurements are real, and
+because the reasoning looked sound right up until it was run.
 
-| Expected | What he actually did |
-|---|---|
-| F2F appointment: heart sounds, pulse, BP, neuro exam | offered the appointment, lying and standing BP, heart rate |
-| ECG, FBC, U+Es, LFTs, TFTs | named all of them but the LFTs |
-| hydrate, avoid prolonged standing, lie down and raise legs | advised avoiding the triggers |
+Backfilled onto station 139 and looked at, all three rows were near-misses
+that read as outright omissions: he offered the face-to-face appointment
+and the lying-and-standing BP; he named every investigation but the LFTs;
+he gave the trigger-avoidance advice. The grader's own comment had
+*credited* him for the first two, so the box argued against the candidate
+on points the grader had given him.
 
-Worse than merely unhelpful: **the grader's own comment had already credited
-him** for the face-to-face plan and the investigations. The amber box was
-arguing against the candidate on points the grader had given him — the
-mirror image of rounds 1-4, which argued for him wrongly.
+Two fixes were built and then withdrawn:
 
-The cause was pass A's all-or-nothing question. A marksheet item is usually
-a list, and "part of it is no" marks a candidate who did four of five parts
-exactly as it marks one who did nothing.
+1. **A grader-comment guard** — drop any item the grader's comment already
+   covers. Rejected on the evidence before shipping: station 137's comment
+   reads *"the management decision to defer stopping ramipril and try nasal
+   steroids first is not in keeping with best practice"*, which
+   acknowledges the item in order to criticise it. The guard would have
+   deleted the best row in the set.
 
-**A grader-comment guard was tried first and rejected on the evidence.**
-Drop any item the grader's comment already covers — except station 137's
-comment reads *"the management decision to defer stopping ramipril and try
-nasal steroids first is not in keeping with best practice"*, which
-acknowledges the item in order to criticise it. The guard would have deleted
-the best row in the set. Narrowing it to "does the comment *credit* him"
-only moves the problem onto a soft edge, which is the shape of every design
-that has failed here.
+2. **Splitting each item into components and deciding in code** — a
+   `rowPolicy` with `MOSTLY_DONE = 0.5` and `MIN_MISSING_PARTS = 2`. It
+   measured well: 13 rows down to 7 across the five consultations, every
+   dropped row one where the candidate did the substance, and identical row
+   sets on three runs for four of the five.
 
-**What worked was making the question smaller, not smarter.** Pass A now
-splits an item into the separate actions it asks for and says which
-happened — extraction, which the model is steady at. Whether that is enough
-to earn a row is then decided in code, by `rowPolicy` in
-`lib/management-review.ts`:
+   It was abandoned because the split itself got a fact wrong. Station 137
+   expects review in 2-4 weeks; the doctor said *"then we would review you
+   in a month's time"*; the split called it missing. A month is four weeks.
+   The pass whose entire justification was that it only extracts facts
+   could not be trusted with one.
 
-- `MOSTLY_DONE = 0.5` — more than half the components done, no row.
-- `MIN_MISSING_PARTS = 2` — one component short of several is a detail, not
-  a gap. Station 132's items are written as *action plus rationale*
-  ("advise a BP check, **as both lower blood pressure**"); he did the
-  action and skipped the reasoning, which splits two ways with one missing,
-  which the first condition alone let through. Four of that consultation's
-  five rows were that shape.
-- An item missed **in full** earns its row however few components it has.
+**The direction was reverted to round 5 at Brandon's call.** What is live is
+the two-pass table described above, unchanged.
 
-`rowPolicy` is pure and exported so `_policy.ts` can walk it through the
-shapes the real consultations produced, for nothing, with no API calls.
-
-**Effect across the five failing consultations: 13 rows to 7.** Every row
-dropped was one where the candidate did the substance of the item.
-
-| Station | before | after | what survived |
-|---|---|---|---|
-| 139 syncope | 3 | 1 | hydration advice |
-| 137 chronic cough | 2 | 2 | deferring the ramipril stop; review timing |
-| 135 emergency contraception | 5 | 3 | reduced efficacy/coil, options, safeguarding |
-| 133 hypercalcaemia | 0 | 0 | 4 of its 5 items are filtered as safety-critical |
-| 132 medication error | 5 | 1 | asserting no interaction instead of checking BNF |
-
-Station 133 is the clearest argument yet for revisiting the safety-critical
-exclusion: the filter removes four of its five items and the table is empty
-on a consultation that failed.
-
-## Round 7 — removed. Do not rebuild this.
-
-Brandon's call, 4 December 2026, and it is the right one.
-
-Round 6's split pass was supposed to be safe because extraction is reliable
-where judgement is not. Then on station 137 it reported this as a gap:
-
-> expected: *"Review in 2-4 weeks"*
-> taken: *"then we would review you in a month's time"*
-
-A month is four weeks. The pass whose entire justification is that it only
-extracts facts got a fact wrong, and the table printed it to a candidate as
-something he had failed to do.
-
-A verification pass was drafted — for every component called missing, go and
-*search* for the line that does it, matching on substance so a month counts
-as four weeks — and it would probably have fixed that instance. It was not
-kept. Seven rounds in, the pattern is unmistakable: every design here works
-on the cases that prompted it and fails on the next five consultations,
-each failure needing one more pass to patch, and each pass a new way to tell
-a candidate something untrue about their own consultation.
-
-**What ships instead:** no table, no rows, no claims. One sentence on the
-provisional report, next to the two controls that already existed —
-
-> *AI review complete. This is provisional. AI can struggle to judge a
-> consultation where you reached the same place by a different route, so if
-> you disagree with anything here, tell us — or submit it for GP review.*
-
-The honest version of everything six rounds were reaching for, at a
-thousandth of the cost and with no way to be wrong about a specific thing a
-specific candidate said. Disagreement routes to `ai_report_feedback`;
-certainty routes to a human.
-
-**If this comes up again, the finding to carry forward is not "we needed a
-better prompt".** It is that a report-grade claim about what a candidate did
-or did not do needs an accuracy this stack does not have, and that the
-product already had two better answers to the problem than any amount of
-grading machinery: let them disagree, and let them buy a human.
-
-The `station_recordings.management_review` column is left in place, unused
-and null everywhere. Dropping it is a one-line migration whenever
-convenient.
+**The finding to carry forward** is not "we needed a better prompt". Every
+design in rounds 1-6 worked on the consultations that prompted it and broke
+on the next five, each break answered with one more pass. If this is picked
+up again, the question to answer first is what accuracy a report-grade claim
+about a real candidate's consultation actually needs, and whether anything
+here reaches it.
