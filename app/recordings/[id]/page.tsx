@@ -237,7 +237,45 @@ export default async function RecordingDetailPage({
 
   const isFinal = !!rec.sent_to_candidate_at;
   const hasExaminerGrades = !!(rec.examiner_data_gathering && rec.examiner_clinical_management && rec.examiner_relating_to_others);
-  const showExaminerGrades = isFinal || hasExaminerGrades;
+  /*
+    Until the report is sent, the candidate sees what the AI wrote.
+
+    Brandon's rule, and it closes a hole rather than trading one view for
+    another. The gate used to open the moment a GP saved grades, so a
+    candidate loading their report mid-review got the GP's verdict — and the
+    verdict arrived on its own, because saving grades is not writing
+    feedback.
+
+    Measured, which is the part that settles it: of the 24 reviewed
+    recordings, 20 have ALL THREE examiner comments byte-identical to the
+    AI's, and 23 have no cm_item_states at all. The review form pre-fills
+    each comment box with the AI's paragraph (ExaminerReviewClient.tsx,
+    `rec.examiner_comment_* ?? rec.ai_comment_*`), and a GP who changes the
+    dropdown and saves stores the AI's words as their own. On 8 recordings
+    the saved grade differs from the AI's for a domain whose paragraph is
+    the AI's verbatim — a Pass chip above prose arguing a Fail, and nothing
+    in the row to show which one a candidate should believe.
+
+    So "a GP has saved grades" was never evidence that a GP had written the
+    reasoning underneath them, and it is the wrong thing to gate a
+    candidate's report on. `sent_to_candidate_at` is the right thing: it is
+    the GP saying they are finished, it is never cleared, and it is the same
+    test the envelope and arrivedAt already use.
+
+    The examiner clause stays because 381a7ea added it for a real need — an
+    examiner previewing a report before sending it has to see their own
+    draft, or they are checking the AI's work instead of their own. That is
+    a reason to show the draft to the EXAMINER, never a reason to show it to
+    the candidate.
+
+    And `!viewerIsDoctor`, because both people reviewing for this product
+    are also customers of it. Without it a GP opening their own unsent
+    report gets somebody else's draft marks on it, purely because they
+    happen to hold an examiner cookie — the same way being an examiner used
+    to cancel out being the candidate for the read-marker above.
+  */
+  const showExaminerGrades =
+    isFinal || (!!examiner && !viewerIsDoctor && hasExaminerGrades);
 
   const skillsAssessment = rec.skills_assessment as SkillsAssessment | null;
   const aiSkills: SkillAnswer[] = Array.isArray(skillsAssessment?.skills) ? skillsAssessment.skills : [];
@@ -518,7 +556,15 @@ export default async function RecordingDetailPage({
           <span>·</span>
           <span>Doctor: {rec.doctor_display_name}</span>
           {rec.patient_display_name && <><span>·</span><span>Patient: {rec.patient_display_name}</span></>}
-          {rec.examiners?.name && <><span>·</span><span>Marked by Dr {rec.examiners.name}</span></>}
+          {/* Behind the same gate as the marks themselves, which it had no
+              gate of any kind before. examiner_id is written by one statement
+              in the codebase — examiner/actions.ts, inside the action Save
+              Draft and Preview Report both call — so "Marked by Dr Okafor"
+              appeared on a candidate's report the moment a GP opened it and
+              saved, under grades that were still the AI's. Either the GP has
+              finished and their name belongs on it, or they have not and it
+              does not. */}
+          {showExaminerGrades && rec.examiners?.name && <><span>·</span><span>Marked by Dr {rec.examiners.name}</span></>}
         </div>
 
         {/* Ready to submit — AI-graded but not yet sent for GP review.
@@ -675,9 +721,10 @@ export default async function RecordingDetailPage({
                   was the words "Clear Fail", not where they sat.
                 */}
                 <div className="flex flex-col items-start gap-2">
-                  {/* showExaminerGrades is already the test for "a GP has
-                      marked this", which is exactly when the precise band is
-                      earned. */}
+                  {/* showExaminerGrades is the test for "a GP has finished
+                      with this", which is exactly when the precise band is
+                      earned. Not "a GP has marked it": marks save as they are
+                      typed, and a band is not earned by being mid-thought. */}
                   <GradePill grade={grades[key]} domain={key} estimate={!showExaminerGrades} />
                   <span className="text-[13px] font-bold" style={{ color: NAVY }}>{label}</span>
                 </div>
@@ -756,12 +803,15 @@ export default async function RecordingDetailPage({
           candidate is looking at a fail with no report in their hands, and
           the thing the note asks them to consider is still open to them.
 
-          Known wrinkle, accepted deliberately: an examiner who has graded
-          all three domains but not yet sent flips the whole report over to
-          their grades, so in that window the note sits under a human's fail
-          while saying "AI marking". Six recordings are in that state today.
-          Hiding it there was the alternative and it cost more than it saved,
-          because the candidate still has no report and still has the option.
+          The wrinkle this used to accept is gone. An examiner who had graded
+          all three domains but not yet sent flipped the whole report over to
+          their grades, so in that window the note sat under a human's fail
+          while saying "AI marking" — six recordings were in that state, and
+          hiding the note there was judged to cost more than it saved. The
+          gate itself was the problem: showExaminerGrades now opens on
+          sent_to_candidate_at, so a grade the candidate can see before the
+          report arrives is always the AI's, and the note and the grade it
+          sits under can no longer come from different hands.
 
           Now the FALLBACK, not the main path. Where a breakdown exists these
           same words live at the top of the See details dialog, beside the
