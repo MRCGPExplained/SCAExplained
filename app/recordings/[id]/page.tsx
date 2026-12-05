@@ -709,7 +709,29 @@ export default async function RecordingDetailPage({
                   !!rec.cm_item_states?.items?.length && (
                     <CmSeeDetails
                       items={rec.cm_item_states.items}
-                      reason={rec.cm_item_states.reason}
+                      /*
+                        The reason explains the band the chain arrived at. Only
+                        show it when that band is the grade on screen.
+
+                        Three things can come between them. A GP grades the
+                        domain themselves and their grade wins. A case rule
+                        binds the domain. A skill adjustment moves it. In each
+                        case the chain's sentence would sit under a different
+                        grade and explain it wrongly — on recording
+                        92b03f58 an examiner had marked Clinical Management a
+                        Fail while the chain, with essential criteria live, now
+                        says Pass, so the dialog would have opened on a Fail
+                        and given the reasons for a Pass.
+
+                        The item list stays either way: what the candidate
+                        covered is a fact about the consultation and does not
+                        depend on who graded it.
+                      */
+                      reason={
+                        grades.cm === rec.cm_item_states.band
+                          ? rec.cm_item_states.reason
+                          : null
+                      }
                       showLimitations={!rec.sent_to_candidate_at}
                     />
                   )}
