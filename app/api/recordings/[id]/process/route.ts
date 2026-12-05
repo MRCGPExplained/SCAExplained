@@ -889,9 +889,103 @@ export async function POST(req: Request, { params }: RouteParams) {
         );
       }
 
+      /*
+        The Clinical Management breakdown, item by item. See lib/cm-items.
+
+        Runs BEFORE the grades are assembled, because its band IS the
+        Clinical Management grade now:
+
+          states -> band -> case rules -> chip -> comment
+
+        It enters where the model's own grade enters, as
+        baseline.clinical_management just below, so the skill adjustment and
+        every floor and ceiling in station_case_rules still apply on top of
+        it and still outrank it. That is why this moved up here rather than
+        being wired where it used to sit, at the end: overriding finalGrades
+        after applyCaseRules had already run would have discarded every rule
+        the examiner wrote for the station, silently.
+
+        A failure here is still not the grading's failure. cmItemStates comes
+        back null, baseline falls through to the model's own clinical
+        management grade, and the consultation is graded as it was before any
+        of this existed - it just shows no breakdown.
+      */
+      let cmItemStates: CmItemStates | null = null;
+      if (station?.management?.length) {
+        try {
+          /*
+            A NARROW context, not the grading one.
+
+            stationContext above carries "Expected management: <the whole
+            list>" and the examiner marking notes. Handing that to the
+            per-part checks lets a call asked "did the doctor say X" also
+            read the full list and the note telling the marker how to treat
+            that very item — which is the contamination the two-pass split
+            exists to prevent, and on station 139 the note is specifically
+            about the item most likely to swing. It is also not what was
+            measured: the harness used these four fields and nothing else.
+
+            Note what this costs now that the band counts: the marking notes
+            no longer reach the Clinical Management grade at all. That is the
+            trade — a grade that is purely the marksheet, checkable item by
+            item, over one informed by notes nobody can audit afterwards.
+          */
+          const narrowContext = [
+            station?.title ? `Station: ${station.title}` : null,
+            station?.dilemma ? `The dilemma: ${station.dilemma}` : null,
+            station?.pmh?.length ? `Past medical history: ${station.pmh.join("; ")}` : null,
+            station?.social_history ? `Social history: ${station.social_history}` : null,
+          ]
+            .filter(Boolean)
+            .join("\n");
+
+          cmItemStates = await computeCmItemStates(
+            narrowContext,
+            transcriptFormatted,
+            station.management,
+            gradingModel,
+            station.management_split,
+            /*
+              Stored on the station, not the recording: the split belongs to
+              the marksheet, and every candidate who sits this case while the
+              marksheet says what it says now is scored against the same one.
+            */
+            async (split) => {
+              const { error } = await admin
+                .from("stations")
+                .update({ management_split: split })
+                .eq("number", recording.station_number);
+              if (error) {
+                console.warn(`[recordings/process] could not cache split: ${error.message}`);
+              }
+            }
+          );
+          if (!cmItemStates) {
+            console.warn("[recordings/process] cm item breakdown returned nothing");
+          }
+        } catch (e) {
+          console.warn(
+            "[recordings/process] cm item breakdown failed:",
+            e instanceof Error ? e.message : e
+          );
+        }
+      }
+
       const baseline = {
         data_gathering: grades.data_gathering as SkillGrade,
-        clinical_management: grades.clinical_management as SkillGrade,
+        /*
+          The chain's band, not the model's, whenever the chain produced one.
+
+          Entering as baseline means everything downstream treats it exactly
+          as it treated the model's grade: the skill adjustment modulates it,
+          applyCaseRules measures its rules against it, and a floor or
+          ceiling still overrides it. The chain decides, the examiner's rules
+          still have the last word.
+
+          The ?? is the whole fallback. No band, no change from before.
+        */
+        clinical_management: (cmItemStates?.band ??
+          grades.clinical_management) as SkillGrade,
         relating_to_others: grades.relating_to_others as SkillGrade,
       };
 
@@ -1058,83 +1152,6 @@ export async function POST(req: Request, { params }: RouteParams) {
             pricing_version_id: pricing.id,
           });
           if (repairErr) console.error(`[recordings/process] could not bill quote repair: ${repairErr.message}`);
-        }
-      }
-
-      /*
-        The Clinical Management breakdown, item by item. See lib/cm-items.
-
-        Runs after grading and its failure is not the grading's failure: a
-        null here means the report shows no breakdown, which is the right
-        outcome for a consultation whose extraction did not come back. The
-        grade the candidate sees has already been earned by this point and
-        must not be at the mercy of this.
-
-        Persisted, and NOT used to award anything. The judgement layer's band
-        is stored next to the states so the two can be compared on real
-        traffic, because the scheme has been measured on one consultation and
-        one is not a distribution.
-
-        Making it decide the band is deliberately not wired here. finalGrades
-        above is caseOutcome.final — the output of the case-rules layer, with
-        every floor and ceiling in station_case_rules already applied.
-        Overriding clinical_management after that point would silently bypass
-        all of them. When it does decide, it has to feed IN before the rules
-        run, not over the top of them afterwards.
-      */
-      let cmItemStates: CmItemStates | null = null;
-      if (station?.management?.length) {
-        try {
-          /*
-            A NARROW context, not the grading one.
-
-            stationContext above carries "Expected management: <the whole
-            list>" and the examiner marking notes. Handing that to the
-            per-part checks lets a call asked "did the doctor say X" also
-            read the full list and the note telling the marker how to treat
-            that very item — which is the contamination the two-pass split
-            exists to prevent, and on station 139 the note is specifically
-            about the item most likely to swing. It is also not what was
-            measured: the harness used these four fields and nothing else.
-          */
-          const narrowContext = [
-            station?.title ? `Station: ${station.title}` : null,
-            station?.dilemma ? `The dilemma: ${station.dilemma}` : null,
-            station?.pmh?.length ? `Past medical history: ${station.pmh.join("; ")}` : null,
-            station?.social_history ? `Social history: ${station.social_history}` : null,
-          ]
-            .filter(Boolean)
-            .join("\n");
-
-          cmItemStates = await computeCmItemStates(
-            narrowContext,
-            transcriptFormatted,
-            station.management,
-            gradingModel,
-            station.management_split,
-            /*
-              Stored on the station, not the recording: the split belongs to
-              the marksheet, and every candidate who sits this case while the
-              marksheet says what it says now is scored against the same one.
-            */
-            async (split) => {
-              const { error } = await admin
-                .from("stations")
-                .update({ management_split: split })
-                .eq("number", recording.station_number);
-              if (error) {
-                console.warn(`[recordings/process] could not cache split: ${error.message}`);
-              }
-            }
-          );
-          if (!cmItemStates) {
-            console.warn("[recordings/process] cm item breakdown returned nothing");
-          }
-        } catch (e) {
-          console.warn(
-            "[recordings/process] cm item breakdown failed:",
-            e instanceof Error ? e.message : e
-          );
         }
       }
 
