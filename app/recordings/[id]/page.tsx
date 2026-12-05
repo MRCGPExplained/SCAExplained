@@ -636,11 +636,18 @@ export default async function RecordingDetailPage({
           grading-system-notes.md. A static disclaimer cannot misfire,
           because it asserts nothing specific to assert wrongly.
 
-          Only when the grade on display is the AI's own. Once an examiner
-          has graded, the mark is a human's and the copy would be false: it
-          says "AI marking".
+          Shown until the GP report is sent, and not a moment earlier. The
+          candidate is looking at a fail with no report in their hands, and
+          the thing the note asks them to consider is still open to them.
+
+          Known wrinkle, accepted deliberately: an examiner who has graded
+          all three domains but not yet sent flips the whole report over to
+          their grades, so in that window the note sits under a human's fail
+          while saying "AI marking". Six recordings are in that state today.
+          Hiding it there was the alternative and it cost more than it saved,
+          because the candidate still has no report and still has the option.
         */}
-        {!showExaminerGrades && (grades.cm === "F" || grades.cm === "CF") && (
+        {!rec.sent_to_candidate_at && (grades.cm === "F" || grades.cm === "CF") && (
           <section
             className="rounded-2xl px-5 py-5 mb-5"
             style={{ background: "rgba(245,158,11,0.09)", border: "1px solid rgba(245,158,11,0.35)" }}
