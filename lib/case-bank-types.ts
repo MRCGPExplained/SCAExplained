@@ -28,6 +28,16 @@ export type Station = {
   dilemma: string | null;
   data_gathering: string[];
   management: string[];
+  /**
+   * The two items this station turns on, as 1-based indices into
+   * `management`. Exactly two switches the Clinical Management band from
+   * model judgement to the rule in lib/cm-band.ts; null, one, or three
+   * falls back to the model pass.
+   *
+   * Optional because the column is added by supabase/add-essential-items.sql,
+   * run by hand, and a station row read before that has no such field.
+   */
+  essential_items?: number[] | null;
   example_explanation: string;
   message: string[] | null;
   key_takeaways: string[];

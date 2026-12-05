@@ -140,6 +140,118 @@ function ArrayField({
   );
 }
 
+/**
+ * The management marksheet, plus which two items the station turns on.
+ *
+ * The essentials cap the Clinical Management band — see lib/cm-band.ts for
+ * the ladder. This is where an author passes on the judgement the marker
+ * cannot infer: not how well something was done, which the model is
+ * reliable at, but which items carry the case, which it was guessing.
+ *
+ * The checkboxes are derived from the textarea on every keystroke rather
+ * than stored alongside it, because the two would otherwise drift. Indices
+ * are positional, so inserting a line at the top silently re-points an
+ * essential at the wrong item; reading the list live means the author sees
+ * the ticks move as they type and can put them back. parseLines() on the
+ * server splits and trims exactly the same way, so what is numbered here is
+ * what is numbered there.
+ */
+function ManagementField({
+  defaultValue,
+  defaultEssential,
+}: {
+  defaultValue?: string[];
+  defaultEssential?: number[] | null;
+}) {
+  const [raw, setRaw] = useState((defaultValue ?? []).join("\n"));
+  const [essential, setEssential] = useState<number[]>(defaultEssential ?? []);
+
+  const items = raw.split("\n").map((l) => l.trim()).filter(Boolean);
+
+  /* Oldest out when a third is ticked, rather than refusing the click. The
+     author's last two clicks are what they meant; a disabled checkbox makes
+     them hunt for which one to untick first. */
+  const toggle = (n: number) =>
+    setEssential((cur) =>
+      cur.includes(n) ? cur.filter((x) => x !== n) : [...cur, n].slice(-2)
+    );
+
+  const live = essential.filter((n) => n >= 1 && n <= items.length).sort((a, b) => a - b);
+  const stale = essential.filter((n) => n > items.length);
+
+  return (
+    <div>
+      <input type="hidden" name="essential_items" value={live.join(",")} />
+      <label className="block text-[11px] font-bold uppercase tracking-[0.06em] mb-1 text-navy/50">
+        Management
+      </label>
+      <p className="text-[11px] text-navy/40 mb-1">One item per line</p>
+      <textarea
+        name="management"
+        value={raw}
+        onChange={(e) => setRaw(e.target.value)}
+        rows={8}
+        className="w-full px-3 py-2 rounded-lg border border-navy/15 text-[13.5px] text-navy bg-[#F3F2FB] outline-none focus:border-navy/40 transition resize-y"
+      />
+
+      <div className="mt-3 rounded-lg border border-navy/12 p-3" style={{ background: "rgba(26,27,82,0.02)" }}>
+        <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-navy/50 mb-1">
+          Essential criteria
+        </p>
+        <p className="text-[11px] text-navy/45 mb-2.5">
+          Tick the <strong>two</strong> items this station really turns on — the ones
+          most tied to the dilemma. They cap the Clinical Management grade: miss
+          both and a pass is out of reach however much else is covered. Pick the
+          substance of the case, not safety-netting, which is one line in almost
+          every marksheet. Leave blank and the AI weighs the items itself.
+        </p>
+
+        {items.length === 0 && (
+          <p className="text-[12px] text-navy/40">Add management items above first.</p>
+        )}
+
+        <div className="flex flex-col gap-1.5">
+          {items.map((text, i) => {
+            const n = i + 1;
+            const on = live.includes(n);
+            return (
+              <label
+                key={n}
+                className="flex items-start gap-2 text-[12.5px] leading-[1.5] cursor-pointer"
+                style={{ color: on ? "#1A1B52" : "rgba(26,27,82,0.6)" }}
+              >
+                <input
+                  type="checkbox"
+                  checked={on}
+                  onChange={() => toggle(n)}
+                  className="mt-[3px] shrink-0"
+                />
+                <span style={{ fontWeight: on ? 600 : 400 }}>
+                  {n}. {text.length > 120 ? `${text.slice(0, 117)}…` : text}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+
+        {items.length > 0 && live.length !== 2 && (
+          <p className="text-[11.5px] mt-2.5 font-semibold" style={{ color: "#92400E" }}>
+            {live.length === 0
+              ? "None ticked — the AI will weigh the items itself, as it does today."
+              : "One ticked. Exactly two are needed; with one the AI weighs the items itself."}
+          </p>
+        )}
+        {stale.length > 0 && (
+          <p className="text-[11.5px] mt-1.5 font-semibold" style={{ color: "#B91C1C" }}>
+            {stale.length} saved essential{stale.length > 1 ? "s" : ""} point past the end of
+            the list and will be dropped on save — re-tick after editing.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function QAField({ defaultValue }: { defaultValue?: QAPair[] }) {
   const [rows, setRows] = useState<QAPair[]>(defaultValue ?? []);
   const update = (i: number, patch: Partial<QAPair>) =>
@@ -523,11 +635,9 @@ export function StationForm({ station }: { station?: Station }) {
             defaultValue={station?.data_gathering}
             rows={8}
           />
-          <ArrayField
-            label="Management"
-            name="management"
+          <ManagementField
             defaultValue={station?.management}
-            rows={8}
+            defaultEssential={station?.essential_items}
           />
         </div>
       </section>

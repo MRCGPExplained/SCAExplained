@@ -30,6 +30,31 @@ function parseLines(raw: string): string[] {
 }
 
 /**
+ * The two essential management items, as 1-based indices.
+ *
+ * Anything that is not exactly two distinct in-range indices becomes null,
+ * which is the "let the AI weigh it" state rather than an error. Marking
+ * essentials is optional and half-marking them has to land somewhere
+ * defined — lib/cm-band.ts falls back whenever it does not get exactly two.
+ *
+ * Range-checked against the management list being saved in the same
+ * submission, not the one on the row, because an author who deletes the
+ * last two items and saves would otherwise store indices pointing past the
+ * end of the new list.
+ */
+function parseEssentials(raw: string, itemCount: number): number[] | null {
+  const idx = [
+    ...new Set(
+      raw
+        .split(",")
+        .map((s) => Number.parseInt(s.trim(), 10))
+        .filter((n) => Number.isInteger(n) && n >= 1 && n <= itemCount)
+    ),
+  ].sort((a, b) => a - b);
+  return idx.length === 2 ? idx : null;
+}
+
+/**
  * The image list entries, which are JSON records rather than bare URLs.
  *
  * The form writes `{"supabaseUrl":"…","originalUrl":"…","attributedTo":"…"}`
@@ -114,6 +139,22 @@ function stationFromForm(formData: FormData) {
     dilemma: String(formData.get("dilemma") ?? "").trim() || null,
     data_gathering: parseLines(String(formData.get("data_gathering") ?? "")),
     management: parseLines(String(formData.get("management") ?? "")),
+    /*
+      The two items the station turns on, as 1-based indices into
+      management. Validated here rather than trusted from the form: the
+      form is the only thing that writes it today, but an index past the
+      end of the list would make lib/cm-band.ts fall back silently, and a
+      silent fallback is the kind of thing nobody notices for a month.
+
+      Anything that is not exactly two valid, distinct, in-range indices is
+      stored as null — which is the "AI weighs it" state, not an error.
+      Marking essentials is optional and half-marking them should land
+      somewhere defined.
+    */
+    essential_items: parseEssentials(
+      String(formData.get("essential_items") ?? ""),
+      parseLines(String(formData.get("management") ?? "")).length
+    ),
     example_explanation: String(
       formData.get("example_explanation") ?? ""
     ).trim(),

@@ -27,8 +27,11 @@
 
 import { createHash } from "crypto";
 
-export type ItemState = "done" | "partial" | "not_done";
-export type CmBand = "CP" | "P" | "F" | "CF";
+/* Defined in lib/cm-band.ts, which is the pure module and has no
+   dependency on this one, and re-exported here so the many existing
+   importers do not have to move. */
+export type { ItemState, CmBand } from "@/lib/cm-band";
+import { bandFromEssentials, type ItemState, type CmBand } from "@/lib/cm-band";
 
 /*
   One part of one item, with the candidate's own words where they were found.
@@ -64,6 +67,21 @@ export interface CmItemStates {
   pct: number;
   model: string;
   computedAt: string;
+  /* Present only when the band was decided by rule rather than by the model
+     pass. Optional because every grading written before essential criteria
+     existed has none, and those rows are still read by the report. */
+  /** Where the essentials started it, before coverage moved it. */
+  start?: CmBand;
+  /** -1, 0 or +1: what coverage did to the starting band. */
+  step?: number;
+  /** Weighted coverage, 0 to 1: done 1, partly 0.5, not done 0. */
+  coverage?: number;
+  /** A step up was earned on coverage and withheld because an essential
+   *  was missed outright. */
+  stepUpBlocked?: boolean;
+  /** 1-based indices of the items that were essential when this was graded,
+   *  so a later edit to the station does not rewrite history. */
+  essentialItems?: number[];
 }
 
 const SPLIT_SYSTEM = [
@@ -515,7 +533,11 @@ export async function computeCmItemStates(
   management: string[],
   model: string,
   cachedSplit?: CachedSplit | null,
-  storeSplit?: (split: CachedSplit) => Promise<void>
+  storeSplit?: (split: CachedSplit) => Promise<void>,
+  /** 1-based indices into `management`. Exactly two switches the band from
+   *  model judgement to the rule in lib/cm-band.ts; anything else is
+   *  ignored and the model pass runs as before. */
+  essentialItems?: number[] | null
 ): Promise<CmItemStates | null> {
   const items = management.map((s) => s.trim()).filter((s) => s.length > 3);
   if (!items.length) return null;
@@ -605,31 +627,67 @@ export async function computeCmItemStates(
   const scored = [first, ...rest].filter((x): x is CmItem => x !== null);
   if (scored.length !== items.length) return null;
 
-  const stateWord: Record<ItemState, string> = {
-    done: "DONE",
-    partial: "PARTLY DONE",
-    not_done: "NOT DONE",
-  };
-  const band = await call(
-    model,
-    BAND_SYSTEM,
-    [
-      {
-        type: "text",
-        text:
-          "EXPECTED MANAGEMENT, with what the candidate did:\n" +
-          scored.map((s) => `${s.index}. [${stateWord[s.state]}] ${s.text}`).join("\n"),
-      },
-    ],
-    BAND_SCHEMA
-  );
-  if (!band?.band) return null;
+  /*
+    PASS 2. The band.
+
+    By RULE when the station's author has marked exactly two essential
+    items, and by MODEL JUDGEMENT when they have not. The rule is in
+    lib/cm-band.ts and the case for it is argued there; the short version is
+    that the model pass is a weighted coin on exactly the borderline cases
+    where a candidate is most likely to contest the grade - 14 Pass to 6
+    Fail over 20 runs on station 139, from item states that were identical
+    across six full-chain runs.
+
+    The fallback is not a hedge, it is the rollout. 246 stations have no
+    essentials marked and will not have for a while, and a station whose
+    author has not yet said what it turns on has not given the rule
+    anything to work with. Marking two items is what switches a station over.
+  */
+  const ruled = bandFromEssentials(scored, essentialItems);
+
+  let bandLetter: CmBand;
+  let bandReason: string;
+
+  if (ruled) {
+    bandLetter = ruled.band;
+    bandReason = ruled.reason;
+  } else {
+    const stateWord: Record<ItemState, string> = {
+      done: "DONE",
+      partial: "PARTLY DONE",
+      not_done: "NOT DONE",
+    };
+    const band = await call(
+      model,
+      BAND_SYSTEM,
+      [
+        {
+          type: "text",
+          text:
+            "EXPECTED MANAGEMENT, with what the candidate did:\n" +
+            scored.map((s) => `${s.index}. [${stateWord[s.state]}] ${s.text}`).join("\n"),
+        },
+      ],
+      BAND_SCHEMA
+    );
+    if (!band?.band) return null;
+    bandLetter = band.band as CmBand;
+    bandReason = String(band.reason ?? "");
+  }
 
   /*
-    PASS 3, and it is given the band that pass 2 just awarded, so the three
-    stages agree by construction: the states decide the band, the band and
-    the states decide the comment. Nothing downstream can disagree with
-    anything upstream, because nothing downstream has its own evidence.
+    PASS 3. The comment.
+
+    It is NOT given the band. The comment walks the marksheet in order and
+    says what was and was not done; the band is not a fact it needs and a
+    pass that cannot see the band cannot announce it. Telling it not to
+    mention the band would be an instruction, which is about 60-70%
+    reliable; withholding the band is a control.
+
+    (This comment used to claim the opposite - that pass 3 is handed the
+    band "so the three stages agree by construction". It never was. The
+    stages agree because they are all computed from the same item states,
+    which is a better reason.)
 
     A failure here costs the comment, not the breakdown. The states and the
     band are the useful part and are already earned; an empty comment reads
@@ -697,11 +755,20 @@ export async function computeCmItemStates(
 
   return {
     items: scored,
-    band: band.band as CmBand,
-    reason: String(band.reason ?? ""),
+    band: bandLetter,
+    reason: bandReason,
     comment: joinComment(commentOut, scored),
     pct: pctFor(scored),
     model,
     computedAt: new Date().toISOString(),
+    ...(ruled
+      ? {
+          start: ruled.start,
+          step: ruled.step,
+          coverage: ruled.coverage,
+          stepUpBlocked: ruled.stepUpBlocked,
+          essentialItems: [...new Set(essentialItems ?? [])],
+        }
+      : {}),
   };
 }

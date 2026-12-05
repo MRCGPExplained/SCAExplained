@@ -939,6 +939,40 @@ export async function POST(req: Request, { params }: RouteParams) {
             .filter(Boolean)
             .join("\n");
 
+          /*
+            Read on its own, and allowed to fail.
+
+            essential_items is NOT in the big select above, deliberately.
+            That select names every column it needs, so one column that does
+            not exist yet rejects the whole query with 42703 and takes every
+            grading down with it - which is exactly what happened when
+            management_split was listed before it had been created. The SQL
+            for this column is in supabase/add-essential-items.sql and is run
+            by hand, so there is a window where the code is deployed and the
+            column is not there.
+
+            Keeping it in its own query means that window costs nothing: the
+            query fails, essentials come back null, and the band falls back
+            to the model pass, which is what every station without essentials
+            marked does anyway. Worth keeping even after the column exists -
+            a feature that caps a grade should not be able to prevent one.
+          */
+          let essentialItems: number[] | null = null;
+          {
+            const { data: ess, error: essErr } = await admin
+              .from("stations")
+              .select("essential_items")
+              .eq("number", recording.station_number)
+              .single<{ essential_items: number[] | null }>();
+            if (essErr) {
+              console.warn(
+                `[recordings/process] essential_items unavailable (${essErr.message}) — band falls back to the model pass. Has supabase/add-essential-items.sql been run?`
+              );
+            } else {
+              essentialItems = ess?.essential_items ?? null;
+            }
+          }
+
           cmItemStates = await computeCmItemStates(
             narrowContext,
             transcriptFormatted,
@@ -958,8 +992,15 @@ export async function POST(req: Request, { params }: RouteParams) {
               if (error) {
                 console.warn(`[recordings/process] could not cache split: ${error.message}`);
               }
-            }
+            },
+            essentialItems
           );
+          if (cmItemStates?.start) {
+            const s = cmItemStates.step ?? 0;
+            console.log(
+              `[recordings/process] CM band ${cmItemStates.band} by rule: essentials start ${cmItemStates.start}, coverage ${Math.round((cmItemStates.coverage ?? 0) * 100)}% ${s > 0 ? "steps up" : s < 0 ? "steps down" : "holds"}${cmItemStates.stepUpBlocked ? " (step up withheld, an essential was missed)" : ""}`
+            );
+          }
           if (!cmItemStates) {
             console.warn("[recordings/process] cm item breakdown returned nothing");
           }
