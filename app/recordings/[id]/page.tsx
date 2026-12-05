@@ -352,32 +352,61 @@ export default async function RecordingDetailPage({
     cm: showExaminerGrades ? rec.examiner_clinical_management : rec.ai_clinical_management,
     ro: showExaminerGrades ? rec.examiner_relating_to_others : rec.ai_relating_to_others,
   };
+  /*
+    An examiner comment byte-identical to the AI's is not a human's words.
+    It is the review form's pre-fill, saved without being edited: 21 of the
+    24 reviewed recordings are in exactly that state, and 22 of 24 grades
+    with them. Treating it as a GP's judgement is what kept a stale AI
+    paragraph on screen as though a doctor had written it.
+
+    So Clinical Management asks whether the examiner actually wrote
+    something, rather than whether a review happened.
+  */
+  const examinerWroteCm =
+    !!rec.examiner_comment_clinical_management &&
+    rec.examiner_comment_clinical_management !== rec.ai_comment_clinical_management;
+
   const comments = {
     dg: showExaminerGrades ? rec.examiner_comment_data_gathering : rec.ai_comment_data_gathering,
     /*
       Clinical Management prefers the chain's comment.
 
-      A GP's own words still win outright. Below that, cm_item_states.comment
-      is written from the item states, the quotes and the band — the same
-      evidence as the circles in the See details dialog — so the comment and
-      the breakdown cannot disagree.
+      A GP's own words win outright — but only words a GP actually wrote.
+      See examinerWroteCm above: an examiner comment byte-identical to the
+      AI's is the review form's pre-fill saved untouched, which is the state
+      21 of 24 reviewed recordings are in.
 
-      ai_comment_clinical_management is the fallback, and it is why this
-      exists. It comes from the grading call, which has the full case context
-      and world knowledge, and on station 139 it told a candidate her driving
-      advice was "inaccurate and potentially harmful" against DVLA guidance
-      while the breakdown showed that same item green. Worse, neither was
-      right: she was never given driving advice at all, and both calls had
-      read "before you resume work" as driving.
+      Below that, cm_item_states.comment is written from the item states,
+      the quotes and the band — the same evidence as the circles in the
+      See details dialog — so the comment and the breakdown cannot disagree.
 
-      The fallback stays for every consultation with no breakdown — all of
-      those graded before the chain existed, and any grading whose extraction
-      did not come back — because no comment at all is worse than an
-      imperfect one.
+      ai_comment_clinical_management is the fallback, and station 139 is why
+      this ordering exists. That comment told a candidate her driving advice
+      was "inaccurate and potentially harmful" under DVLA guidance, while
+      the breakdown marked the same item green.
+
+      Both were right about their own question. Hannah starts work as a
+      delivery driver in two weeks and asks outright whether she can drive;
+      the candidate answered, so the item was done, hence green. Whether
+      that answer was correct is a different question, and a contested one:
+      the marksheet asks for caution until a cause is confirmed, and the
+      grading call judged it against DVLA guidance for an uncomplicated
+      faint. The breakdown cannot adjudicate that, having never been shown
+      the clinical question, which is the point of it.
+
+      What a candidate cannot do is read a green circle and a paragraph
+      calling the same advice harmful and know which to believe. So the
+      chain's comment leads, and the world-knowledge one stays only where
+      there is no breakdown at all — everything graded before the chain
+      existed, and any grading whose extraction did not come back.
     */
-    cm: showExaminerGrades
-      ? rec.examiner_comment_clinical_management
-      : rec.cm_item_states?.comment || rec.ai_comment_clinical_management,
+    cm:
+      showExaminerGrades && examinerWroteCm
+        ? rec.examiner_comment_clinical_management
+        : rec.cm_item_states?.comment ||
+          (showExaminerGrades
+            ? rec.examiner_comment_clinical_management
+            : rec.ai_comment_clinical_management),
     ro: showExaminerGrades ? rec.examiner_comment_relating_to_others : rec.ai_comment_relating_to_others,
   };
 
