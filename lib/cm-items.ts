@@ -31,7 +31,7 @@ import { createHash } from "crypto";
    dependency on this one, and re-exported here so the many existing
    importers do not have to move. */
 export type { ItemState, CmBand } from "@/lib/cm-band";
-import { bandFromEssentials, type ItemState, type CmBand } from "@/lib/cm-band";
+import { bandFromEssentials, gradedItems, type ItemState, type CmBand } from "@/lib/cm-band";
 
 /*
   One part of one item, with the candidate's own words where they were found.
@@ -514,7 +514,7 @@ export function splitHash(management: string[]): string {
   // JSON rather than a joined string: no separator to choose, and therefore
   // no separator that could appear inside an item and collide.
   const normalised = JSON.stringify(
-    management.map((s) => s.trim().replace(/\s+/g, " ")).filter((s) => s.length > 3)
+    gradedItems(management).map((s) => s.replace(/\s+/g, " "))
   );
   return createHash("sha256").update(normalised).digest("hex").slice(0, 32);
 }
@@ -534,12 +534,16 @@ export async function computeCmItemStates(
   model: string,
   cachedSplit?: CachedSplit | null,
   storeSplit?: (split: CachedSplit) => Promise<void>,
-  /** 1-based indices into `management`. Exactly two switches the band from
-   *  model judgement to the rule in lib/cm-band.ts; anything else is
-   *  ignored and the model pass runs as before. */
-  essentialItems?: number[] | null
+  /** 1-based indices into the graded management items. Exactly two switches
+   *  the band from model judgement to the rule in lib/cm-band.ts; anything
+   *  else is ignored and the model pass runs as before. */
+  essentialItems?: number[] | null,
+  /** splitHash of the management list those indices were ticked against.
+   *  A mismatch means the marksheet has been edited since, so the indices
+   *  may now point at different items — see the check below. */
+  essentialItemsHash?: string | null
 ): Promise<CmItemStates | null> {
-  const items = management.map((s) => s.trim()).filter((s) => s.length > 3);
+  const items = gradedItems(management);
   if (!items.length) return null;
 
   /*
@@ -643,7 +647,37 @@ export async function computeCmItemStates(
     author has not yet said what it turns on has not given the rule
     anything to work with. Marking two items is what switches a station over.
   */
-  const ruled = bandFromEssentials(scored, essentialItems);
+  /*
+    ESSENTIALS EXPIRE WHEN THE MARKSHEET MOVES.
+
+    They are stored as positions, so inserting, deleting or reordering a
+    management item re-points them at something the author never ticked —
+    and the band would go on being computed, confidently, against the wrong
+    two items. Rewording is just as bad in a quieter way: "arrange an urgent
+    2-week-wait referral" edited into "consider referral" is not the item
+    anybody marked essential.
+
+    So the author's tick is bound to the exact marksheet it was made
+    against, by the same content hash that keys the split, and any change to
+    the words releases it. The station falls back to the model band pass —
+    which is what all 246 do today, so a stale station degrades to the old
+    behaviour rather than to a wrong answer — and the admin form shows the
+    author that the ticks need re-confirming.
+
+    Deliberately strict: a typo fix invalidates too. Re-ticking two boxes is
+    cheap, and this is the one mechanism carrying the author's judgement.
+    (Whitespace alone does not, because splitHash normalises it and
+    reflowing a line moves no indices.)
+  */
+  let essentials = essentialItems;
+  if (essentials?.length && essentialItemsHash !== hash) {
+    console.warn(
+      `[cm-items] essential items ignored: they were set against a different version of this marksheet (${essentialItemsHash ?? "no hash"} vs ${hash}). Re-tick them on the station to restore the rule-based band.`
+    );
+    essentials = null;
+  }
+
+  const ruled = bandFromEssentials(scored, essentials);
 
   let bandLetter: CmBand;
   let bandReason: string;
@@ -767,7 +801,7 @@ export async function computeCmItemStates(
           step: ruled.step,
           coverage: ruled.coverage,
           stepUpBlocked: ruled.stepUpBlocked,
-          essentialItems: [...new Set(essentialItems ?? [])],
+          essentialItems: [...new Set(essentials ?? [])],
         }
       : {}),
   };

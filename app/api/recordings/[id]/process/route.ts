@@ -958,18 +958,20 @@ export async function POST(req: Request, { params }: RouteParams) {
             a feature that caps a grade should not be able to prevent one.
           */
           let essentialItems: number[] | null = null;
+          let essentialItemsHash: string | null = null;
           {
             const { data: ess, error: essErr } = await admin
               .from("stations")
-              .select("essential_items")
+              .select("essential_items, essential_items_hash")
               .eq("number", recording.station_number)
-              .single<{ essential_items: number[] | null }>();
+              .single<{ essential_items: number[] | null; essential_items_hash: string | null }>();
             if (essErr) {
               console.warn(
                 `[recordings/process] essential_items unavailable (${essErr.message}) — band falls back to the model pass. Has supabase/add-essential-items.sql been run?`
               );
             } else {
               essentialItems = ess?.essential_items ?? null;
+              essentialItemsHash = ess?.essential_items_hash ?? null;
             }
           }
 
@@ -993,7 +995,8 @@ export async function POST(req: Request, { params }: RouteParams) {
                 console.warn(`[recordings/process] could not cache split: ${error.message}`);
               }
             },
-            essentialItems
+            essentialItems,
+            essentialItemsHash
           );
           if (cmItemStates?.start) {
             const s = cmItemStates.step ?? 0;

@@ -38,6 +38,15 @@ export type Station = {
    * run by hand, and a station row read before that has no such field.
    */
   essential_items?: number[] | null;
+  /**
+   * splitHash of the `management` list those indices were ticked against.
+   *
+   * Indices are positions, so an edit that inserts, removes, reorders or
+   * rewords an item leaves them pointing at something the author never
+   * chose. Binding them to the exact marksheet means grading can tell, and
+   * falls back to the model band pass instead of grading the wrong items.
+   */
+  essential_items_hash?: string | null;
   example_explanation: string;
   message: string[] | null;
   key_takeaways: string[];

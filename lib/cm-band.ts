@@ -107,6 +107,29 @@
 export type ItemState = "done" | "partial" | "not_done";
 export type CmBand = "CP" | "P" | "F" | "CF";
 
+/**
+ * The management items that actually get graded, in grading order.
+ *
+ * ONE definition, used by everything that numbers items: the chain that
+ * scores them, the hash that keys them, and the admin tickboxes that mark
+ * two of them essential. Essential criteria are stored as positions in this
+ * list, so if any two of those three disagreed about which item is number
+ * three, the band would quietly grade against the wrong item.
+ *
+ * They disagreed until 5 Dec 2026. The chain dropped items of three
+ * characters or fewer and the admin numbering did not, so a marksheet
+ * containing a line like "ECG" — exactly three — would have shifted every
+ * index after it by one. No station in the bank has one today; that is luck
+ * rather than a guarantee, and the kind of luck that runs out during a
+ * content edit rather than during a code change.
+ *
+ * This module is the right home because it is pure: no crypto, no fetch, so
+ * the client-side admin form can import it as happily as the server can.
+ */
+export function gradedItems(management: string[]): string[] {
+  return management.map((s) => s.trim()).filter((s) => s.length > 3);
+}
+
 /** Worst to best. Index order is load-bearing — `shift` depends on it. */
 const ORDER: CmBand[] = ["CF", "F", "P", "CP"];
 

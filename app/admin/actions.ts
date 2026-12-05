@@ -1,6 +1,8 @@
 ﻿"use server";
 
 import { validateThreshold, validateMinAssessable, validateSkillPrompt } from "@/lib/skill-framework";
+import { splitHash } from "@/lib/cm-items";
+import { gradedItems } from "@/lib/cm-band";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -52,6 +54,31 @@ function parseEssentials(raw: string, itemCount: number): number[] | null {
     ),
   ].sort((a, b) => a - b);
   return idx.length === 2 ? idx : null;
+}
+
+/**
+ * The essentials, and the marksheet they were ticked against.
+ *
+ * The hash is the whole point. Indices are positions, so an edit that
+ * inserts, removes, reorders or rewords an item leaves them pointing at
+ * something nobody chose — and the band would carry on being computed
+ * against it. Storing the hash of the management list AT THE MOMENT OF
+ * TICKING lets computeCmItemStates notice and fall back to the model pass
+ * instead of grading the wrong two items.
+ *
+ * Written on every save, so ticking the same two boxes after an edit is
+ * what re-arms it. Null essentials store a null hash: nothing to bind.
+ */
+function essentialsPayload(formData: FormData) {
+  const management = parseLines(String(formData.get("management") ?? ""));
+  const essential_items = parseEssentials(
+    String(formData.get("essential_items") ?? ""),
+    gradedItems(management).length
+  );
+  return {
+    essential_items,
+    essential_items_hash: essential_items ? splitHash(management) : null,
+  };
 }
 
 /**
@@ -151,10 +178,7 @@ function stationFromForm(formData: FormData) {
       Marking essentials is optional and half-marking them should land
       somewhere defined.
     */
-    essential_items: parseEssentials(
-      String(formData.get("essential_items") ?? ""),
-      parseLines(String(formData.get("management") ?? "")).length
-    ),
+    ...essentialsPayload(formData),
     example_explanation: String(
       formData.get("example_explanation") ?? ""
     ).trim(),

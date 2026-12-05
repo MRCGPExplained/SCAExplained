@@ -26,6 +26,23 @@ alter table stations
 comment on column stations.essential_items is
   'Up to two 1-based indices into management: the items this station turns on. Exactly two activates the rule-based Clinical Management band in lib/cm-band.ts; anything else falls back to the model band pass.';
 
+-- The marksheet those indices were ticked against, as splitHash(management).
+--
+-- Indices are positions. Insert, delete, reorder or reword a management item
+-- and they point at something the author never chose, and the band would go on
+-- being computed against it. Binding the ticks to the exact wording lets
+-- computeCmItemStates notice the drift and fall back to the model band pass -
+-- the behaviour of every unmarked station - instead of grading the wrong two
+-- items. The station edit page shows the author a banner saying so.
+--
+-- Strict on purpose: a typo fix releases the ticks too. Re-ticking two boxes
+-- costs nothing and this is the one mechanism carrying authored judgement.
+alter table stations
+  add column if not exists essential_items_hash text;
+
+comment on column stations.essential_items_hash is
+  'splitHash(management) at the moment essential_items was ticked. A mismatch at grading time releases the essentials and the band falls back to the model pass.';
+
 -- Station 139, "Syncopal Episode In Young Adult".
 --
 -- Item 1, the face-to-face appointment with cardiovascular and neurological
@@ -52,12 +69,23 @@ comment on column stations.essential_items is
 -- 83% coverage takes it there — a Clear Pass on a consultation three of five
 -- examiners failed. Item 1 is only partly done on that same consultation,
 -- which blocks the step up and correctly holds it to a Pass.
-update stations set essential_items = array[1, 5] where number = 139;
+-- The hash is splitHash() of station 139's management list as it stands on
+-- 5 Dec 2026, computed by the application and pasted here because SQL cannot
+-- reproduce it. If the marksheet has been edited since, this will not match,
+-- the essentials will be ignored, and the station edit page will say so -
+-- which is the mechanism working, not a mistake. Re-tick the two boxes on the
+-- station and save, and the application writes the correct hash itself.
+update stations
+   set essential_items = array[1, 5],
+       essential_items_hash = '8f9bbffbd04cca2fe136dee74108ee9b'
+ where number = 139;
 
--- Check it landed, and that both indices resolve to real items.
+-- Check it landed, that both indices resolve to real items, and that the hash
+-- still matches the marksheet. live = true means grading will use these.
 select number,
        essential_items,
        array_length(management, 1) as items,
+       essential_items_hash = '8f9bbffbd04cca2fe136dee74108ee9b' as live,
        management[essential_items[1]] as essential_1,
        management[essential_items[2]] as essential_2
 from stations

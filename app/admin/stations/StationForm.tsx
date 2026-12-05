@@ -3,6 +3,7 @@
 import { useActionState, useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import type { Station, QAPair } from "@/lib/case-bank-types";
+import { gradedItems } from "@/lib/cm-band";
 import { AudioRecordUpload } from "@/app/components/AudioRecordUpload";
 import {
   createStationAction,
@@ -159,14 +160,21 @@ function ArrayField({
 function ManagementField({
   defaultValue,
   defaultEssential,
+  essentialsStale,
 }: {
   defaultValue?: string[];
   defaultEssential?: number[] | null;
+  /** The saved ticks were made against a different version of this
+   *  marksheet, so grading is ignoring them until they are re-confirmed.
+   *  Computed on the server, because the hash needs node crypto. */
+  essentialsStale?: boolean;
 }) {
   const [raw, setRaw] = useState((defaultValue ?? []).join("\n"));
   const [essential, setEssential] = useState<number[]>(defaultEssential ?? []);
 
-  const items = raw.split("\n").map((l) => l.trim()).filter(Boolean);
+  /* gradedItems, not a local split, so the numbers beside these tickboxes
+     are the same numbers the grader uses. See lib/cm-band.ts. */
+  const items = gradedItems(raw.split("\n"));
 
   /* Oldest out when a third is ticked, rather than refusing the click. The
      author's last two clicks are what they meant; a disabled checkbox makes
@@ -205,6 +213,21 @@ function ManagementField({
           substance of the case, not safety-netting, which is one line in almost
           every marksheet. Leave blank and the AI weighs the items itself.
         </p>
+
+        {/* The ticks are bound to the exact marksheet they were made
+            against, so any edit to the wording releases them and grading
+            reverts to letting the AI weigh the items. Saying so here is the
+            whole reason the binding is safe to be strict about. */}
+        {essentialsStale && (
+          <p
+            className="text-[11.5px] font-semibold rounded-md px-2.5 py-2 mb-2.5"
+            style={{ background: "rgba(245,158,11,0.12)", color: "#92400E" }}
+          >
+            The marksheet has been edited since these were ticked, so grading is
+            ignoring them and letting the AI weigh the items instead. Check the two
+            below are still the right ones and save to re-confirm.
+          </p>
+        )}
 
         {items.length === 0 && (
           <p className="text-[12px] text-navy/40">Add management items above first.</p>
@@ -317,7 +340,15 @@ function QAField({ defaultValue }: { defaultValue?: QAPair[] }) {
   );
 }
 
-export function StationForm({ station }: { station?: Station }) {
+export function StationForm({
+  station,
+  essentialsStale,
+}: {
+  station?: Station;
+  /** Passed down from the page, which can compute the hash; this component
+   *  is client-side and node crypto is not. */
+  essentialsStale?: boolean;
+}) {
   const action = station ? updateStationAction : createStationAction;
   const [state, formAction, pending] = useActionState(action, {} as { error?: string });
 
@@ -638,6 +669,7 @@ export function StationForm({ station }: { station?: Station }) {
           <ManagementField
             defaultValue={station?.management}
             defaultEssential={station?.essential_items}
+            essentialsStale={essentialsStale}
           />
         </div>
       </section>
