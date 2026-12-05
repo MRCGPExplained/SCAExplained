@@ -624,6 +624,39 @@ export default async function RecordingDetailPage({
           </div>
         )}
 
+        {/*
+          A disclaimer, and deliberately nothing more.
+
+          It makes no claim about THIS consultation. Every version that did
+          was measured and was wrong often enough to matter: a table of what
+          the candidate 'missed' listed three things on station 139 that the
+          doctor plainly did, and a rubric that rescored the band gave four
+          out of four to a consultation whose grader comment reads "this is
+          incorrect and potentially dangerous". Six designs, written up in
+          grading-system-notes.md. A static disclaimer cannot misfire,
+          because it asserts nothing specific to assert wrongly.
+
+          Only when the grade on display is the AI's own. Once an examiner
+          has graded, the mark is a human's and the copy would be false: it
+          says "AI marking".
+        */}
+        {!showExaminerGrades && (grades.cm === "F" || grades.cm === "CF") && (
+          <section
+            className="rounded-2xl px-5 py-5 mb-5"
+            style={{ background: "rgba(245,158,11,0.09)", border: "1px solid rgba(245,158,11,0.35)" }}
+          >
+            <p className="text-[13px] leading-[1.7] mb-0" style={{ color: "rgba(51,51,51,0.8)" }}>
+              <strong style={{ color: "#92400E" }}>
+                There is often more than one reasonable way to manage a patient.
+              </strong>{" "}
+              AI marking may not always recognise a reasoned and sound alternative.
+              Look back at what you did and decide whether you’d stand by your
+              reasoning. If you’re unsure, consider sending this consultation for
+              GP review.
+            </p>
+          </section>
+        )}
+
         {/* Where the trial upsell is allowed to interrupt: everything above
             is the specific feedback, so a reader who has passed this point
             has seen what the product does. */}
