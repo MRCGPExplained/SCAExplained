@@ -50,8 +50,15 @@ export const TOPUPS: Record<TopUpKey, TopUp> = {
     Two rungs, and both exist only for Starter. Premium and Intensive carry
     unlimited AI, so nobody on those can use these at all.
 
-      25 at £20  £0.80 each  margin £16.79 at the mean, £13.65 at p95
-      50 at £35  £0.70 each  margin £28.86 at the mean, £22.58 at p95
+    Costed at the FULL consultation, £0.1394 at the mean and £0.1616 at p95
+    - see lib/plans.ts on why those are higher than the raw ledger says, and
+    on the 3x Claude correction behind it. Full consultation is the
+    conservative read: a grading bought here is usually a recording that
+    would not otherwise have happened, so it drags transcription with it.
+    Marginal Claude alone would be £0.0468.
+
+      25 at £20  £0.80 each  Stripe £0.50  margin £16.01 mean, £15.46 p95
+      50 at £35  £0.70 each  Stripe £0.73  margin £27.30 mean, £26.19 p95
 
     Both clear Starter's £0.60 a grading - tighter than it was at the £80
     Starter, and still clear - and both sit far below the £170 that buys

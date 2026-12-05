@@ -400,10 +400,29 @@ export default async function RecordingDetailPage({
       there is no breakdown at all — everything graded before the chain
       existed, and any grading whose extraction did not come back.
     */
+    /*
+      The chain's comment, then the chain's reason, and only then the
+      holistic one.
+
+      cm_item_states.comment can be empty while the band is sound: pass 3
+      is allowed to fail without costing the breakdown, so a comment that
+      did not come back leaves "" beside a perfectly good band. Since that
+      band became the grade, falling straight through to
+      ai_comment_clinical_management would put the holistic call's prose
+      under the chain's chip and the chain's circles - the contradiction
+      this whole module exists to prevent, arriving through the one door
+      left open.
+
+      reason is the band pass's own sentence for why it landed where it
+      did, so it cannot disagree with the chip above it. It reads as a
+      judgement rather than as feedback, which is why it is second and not
+      first.
+    */
     cm:
       showExaminerGrades && examinerWroteCm
         ? rec.examiner_comment_clinical_management
         : rec.cm_item_states?.comment ||
+          rec.cm_item_states?.reason ||
           (showExaminerGrades
             ? rec.examiner_comment_clinical_management
             : rec.ai_comment_clinical_management),
