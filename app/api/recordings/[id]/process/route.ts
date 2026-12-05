@@ -1065,8 +1065,29 @@ export async function POST(req: Request, { params }: RouteParams) {
       let cmItemStates: CmItemStates | null = null;
       if (station?.management?.length) {
         try {
+          /*
+            A NARROW context, not the grading one.
+
+            stationContext above carries "Expected management: <the whole
+            list>" and the examiner marking notes. Handing that to the
+            per-part checks lets a call asked "did the doctor say X" also
+            read the full list and the note telling the marker how to treat
+            that very item — which is the contamination the two-pass split
+            exists to prevent, and on station 139 the note is specifically
+            about the item most likely to swing. It is also not what was
+            measured: the harness used these four fields and nothing else.
+          */
+          const narrowContext = [
+            station?.title ? `Station: ${station.title}` : null,
+            station?.dilemma ? `The dilemma: ${station.dilemma}` : null,
+            station?.pmh?.length ? `Past medical history: ${station.pmh.join("; ")}` : null,
+            station?.social_history ? `Social history: ${station.social_history}` : null,
+          ]
+            .filter(Boolean)
+            .join("\n");
+
           cmItemStates = await computeCmItemStates(
-            stationContext,
+            narrowContext,
             transcriptFormatted,
             station.management,
             gradingModel
