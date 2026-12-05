@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { submitForReviewAction } from "@/app/case-bank/actions";
+import { TOPUPS, topUpPrice } from "@/lib/topups";
 
 const DARK = "#333333";
 const YELLOW = "#F6D44B";
@@ -197,7 +198,11 @@ export function SubmitForReviewButton({
                       opacity: toppingUp ? 0.7 : 1,
                     }}
                   >
-                    {toppingUp ? "Redirecting…" : "Buy 1 GP review, £28"}
+                    {/* Read from the table, never typed. This button said
+                        £28 for a day after the ladder moved to £30, which is
+                        the exact failure the one-table rule in lib/topups.ts
+                        exists to prevent. */}
+                    {toppingUp ? "Redirecting…" : `Buy 1 GP review, ${topUpPrice(TOPUPS.gp1)}`}
                   </button>
                 </div>
 

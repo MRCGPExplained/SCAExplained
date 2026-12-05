@@ -22,14 +22,45 @@
  * 2026: 87 Sonnet calls logged $1.6887 against a true $5.0662. The 34 Haiku
  * calls (examiner actions, pinned to Haiku) are costed correctly.
  *
- * So the real per-consultation Claude figure is £0.0468, not £0.0156, and
- * the corrected distribution is:
+ * THE LEDGER ALSO MISSES THE BREAKDOWN CHAIN ENTIRELY, which is the larger
+ * of the two errors and was found on 5 Dec 2026 while checking the first.
+ * Grouping claude_usage by call_type returns grading, retry, overall_comment
+ * and grammar_check - and nothing else. The per-item Clinical Management
+ * breakdown in lib/cm-items.ts makes NINE more Sonnet calls per grading and
+ * records none of them, because computeCmItemStates calls the API directly
+ * instead of going through the helper that writes the ledger row.
  *
- *   mean £0.1394   p95 £0.1616
+ * Measured, not estimated, by wrapping fetch around one real run of station
+ * 139 and reading usage off each response:
+ *
+ *   cold (split generated)  9 calls  4,706 cache write  23,530 read  £0.0429
+ *   warm (split reused)     9 calls      0 cache write  28,236 read  £0.0302
+ *
+ * Warm is the steady state - the marksheet split is content-hash cached on
+ * stations.management_split, so it is generated once per station ever and
+ * reused for every candidate after. Cold happens 246 times in the product's
+ * life. So the chain is £0.0302 a grading, and the prompt caching is doing
+ * its job: 28k of the 32k input tokens are read at £0.30/Mtok rather than
+ * written, which is what keeps nine calls under 3p.
+ *
+ * BOTH CORRECTIONS TOGETHER: the real per-consultation Claude figure is
+ * £0.0770, not the £0.0156 the ledger says - a factor of 4.9, of which 3x
+ * is the model rate and the rest is the chain. The corrected distribution:
+ *
+ *   mean £0.1696   p95 £0.1918
  *
  * Claude is a near-fixed cost per grading - the job is the same size every
  * time and the variance is in audio length - so the correction is a flat
- * +£0.0312 at both ends rather than a scaling.
+ * +£0.0614 at both ends rather than a scaling.
+ *
+ * THE CHAIN IS WORTH ITS 3p and that is a decision, not a default. Those
+ * nine calls are what decides the Clinical Management band, write the
+ * per-item breakdown the candidate opens, and produce the ordered comment;
+ * for 244 of 246 stations no skill adjustment or case rule touches the
+ * result, so the chain's band IS the grade. Cutting it would cut the
+ * feature. What is NOT acceptable is that it stays invisible: /admin/
+ * economics under-reports every consultation by 3p until the chain writes
+ * ledger rows like everything else does.
  *
  * FIXING IT IS A PRICING VERSION, NOT A CODE CHANGE: set the four Claude
  * rates to 3 / 15 / 3.75 / 0.30 in /admin/economics, which inserts a new
@@ -45,11 +76,17 @@
  * into treating healthy plans as marginal. p95 is the honest pessimistic
  * figure.
  *
- * WHERE THE MONEY GOES, per consultation: Deepgram £0.0739, Daily £0.0191,
- * Claude £0.0468. Transcription is 53% of it and the AI grading is 4.7p.
- * Recording and transcribing alone, with nothing graded, is £0.0930 - and
- * that is the part no plan caps, which is why an allowance on gradings was
- * never protecting anything.
+ * WHERE THE MONEY GOES, per consultation: Claude £0.0770, Deepgram £0.0739,
+ * Daily £0.0191. THAT ORDER IS NEW. Every earlier version of this file said
+ * transcription was the dominant cost and the AI grading was the cheap step
+ * - 53% against 4.7p. With both corrections applied, Claude is 45% and the
+ * single largest line item, ahead of Deepgram's 43%.
+ *
+ * It does not change what needs capping, though, which is the point worth
+ * keeping: recording and transcribing alone, with nothing graded, is still
+ * £0.0930, and that is the part no plan caps. An allowance on gradings now
+ * bounds a slightly larger share of the bill than we thought and still
+ * leaves the uncapped half open.
  *
  * A GP REVIEW COSTS £20 AND IS FIXED AT £20. Brandon settled this on
  * 5 Dec 2026 after the question was put directly: an earlier version of this
@@ -97,32 +134,49 @@
  *   "at the cap" is FAIR_USE_RECORDINGS, 600 recordings in 122 days - what
  *   the plan actually promises and the most anyone can take. Starter is
  *   cheaper there than the others because its 150-grading cap bites: 600
- *   recordings at £0.0930 plus 150 gradings at £0.0468.
+ *   recordings at £0.0930 plus 150 gradings at £0.0770.
  *
- * All four cost columns use the CORRECTED Claude rate. Priced off the raw
- * ledger they read about 25% fatter, which is what an earlier version of
- * this table did.
+ * All four cost columns use the CORRECTED Claude figure - both corrections,
+ * the 3x rate and the unbilled chain. Priced off the raw ledger they read
+ * about 55% fatter, which is what the first version of this table did.
  *
  *              price  Stripe  payout   bank once        at the cap
- *   Starter      £90   £1.55      £0  £67.5/£64.2     £25.6/£12.6
- *   Premium     £170   £2.75      £0  £133.0/£127.5    £83.6/£70.3
- *   Intensive   £325   £5.08    £200   £85.6/£80.2     £36.3/£23.0
+ *   Starter      £90   £1.55      £0  £63.0/£59.7     £21.1/£ 8.0
+ *   Premium     £170   £2.75      £0  £125.5/£120.1    £65.5/£52.2
+ *   Intensive   £325   £5.08    £200   £78.2/£72.7     £18.2/£ 4.8
  *
  * (mean / p95 in each column. Starter's p95 at the cap holds Claude flat
  * and varies only the audio, for the reason given above.)
  *
  * STARTER IS THE THIN ONE, which reverses what this file used to say. At
- * £12.6 it has the least slack of the three at full fair use, and the only
+ * £8.0 it has the least slack of the three at full fair use, and the only
  * thing keeping it positive is the 150-grading cap - recording is uncapped
- * per plan and is 89% of Starter's cost at the ceiling. The tier that looks
+ * per plan and is 86% of Starter's cost at the ceiling. The tier that looks
  * safest on the bank-once column is the most exposed on the other.
  *
- * INTENSIVE BREAKS EVEN AT £28.56 A REVIEW on the bank-once column and
- * £23.63 at the cap, both above the £20 rate but no longer by much at the
- * cap. The £295 version of this tier cleared £3.96 there once Claude is
- * priced properly, which is what the rise to £325 was for - and the margin
- * of safety it bought is smaller than it looked when the ledger was
- * underpricing the model.
+ * HOW MUCH SLACK THE CAP ACTUALLY BUYS, since £8.0 invites the question:
+ * Starter crosses zero at about 670 recordings on p95 audio and 827 on mean
+ * audio. FAIR_USE_RECORDINGS is 600, so the cap is carrying 70 recordings of
+ * safety margin at the pessimistic end. It is doing real work and it is not
+ * doing much more than it needs to.
+ *
+ * INTENSIVE BREAKS EVEN AT £27.82 A REVIEW on the bank-once column and
+ * £20.48 at the cap on p95 audio. That second figure is the tightest number
+ * in the business: 48p of headroom on the £20 rate, at the load the card
+ * promises and the audio length of the worst 5% of consultations. The £295
+ * version of this tier was NEGATIVE there once both corrections are applied
+ * - about minus £25 - so the rise to £325 is what makes the promise payable
+ * at all, not merely more comfortable.
+ *
+ * WHAT THAT 48p MEANS IN PRACTICE, before it reads as a crisis: it is the
+ * margin on a customer who takes all 600 recordings, has them all run long,
+ * and uses all ten reviews. No account has come close - the two measured
+ * managed 37 and 35 - and the mean-audio figure at the same full load is
+ * £1.82 a review of headroom, nine times as much. The honest statement is
+ * that Intensive is solvent at the promised ceiling rather than profitable
+ * at it, and that the whole buffer now sits in behaviour rather than in
+ * price. If that stops being comfortable the lever is FAIR_USE_RECORDINGS,
+ * not the £20 rate and not the £325.
  *
  * THE ONE THING NOT IN THAT TABLE, OR IN ANY LEDGER: fixed costs. Vercel Pro
  * $20/mo plus Supabase Pro $25/mo is about £35.55 a month, £142.20 per
@@ -151,9 +205,11 @@ export interface Plan {
    * AI gradings granted.
    *
    * Recording and transcribing stay free. This used to say they were 5% of
-   * the bill; they are 75% of it. Measured over 31 consultations: Deepgram
-   * £0.0745 and Daily £0.0200 against £0.0173 of Claude, so the metered step
-   * is the cheap one and the free steps are the expensive ones.
+   * the bill, then 75%; they are 55%. Deepgram £0.0739 and Daily £0.0191
+   * against £0.0770 of Claude once the model rate and the unbilled breakdown
+   * chain are corrected for - so the free steps are still the majority, but
+   * the metered one is no longer the cheap afterthought this comment was
+   * written to describe.
    *
    * THE HOLE THAT LEAVES is that an allowance does not bound the bill. Record
    * and transcribe 1,500 consultations, grade 350, and this number is honoured
@@ -194,8 +250,11 @@ export interface Plan {
  * checkCaseBankAccess in app/case-bank/actions.ts, which counts
  * station_recordings in a rolling 122-day window. That is where the money
  * is: Deepgram and Daily are 9.3p of every consultation and run on every
- * take, while the Claude grading is 1.6p and only runs when asked. A cap on
- * gradings would bound the cheap step and leave the expensive one open.
+ * take, while the Claude grading is 7.7p and only runs when asked. That gap
+ * has narrowed a lot - it was stated here as 9.3p against 1.6p, before the
+ * model rate and the breakdown chain were corrected - but it has not closed,
+ * and the direction of the argument is unchanged: a cap on gradings bounds
+ * the step that sometimes runs and leaves the step that always runs open.
  * Capping recordings also makes a grading cap redundant, since nothing can
  * be graded that was not recorded.
  *
@@ -245,14 +304,24 @@ export const PLANS: Record<PlanKey, Plan> = {
   /*
     £325 = £200 of contracted review work (10 x £20) + £125 to the business,
     before Stripe takes £5.08 and before any AI. That leaves £119.92, and
-    grading the whole bank costs £26.62, so the tier clears £93.30 with its
-    reviewers fully paid - and £55.00 if someone takes the full 600.
+    grading the whole bank costs £41.72, so the tier clears £78.20 with its
+    reviewers fully paid - and £18.16 if someone takes the full 600, falling
+    to £4.84 if that someone's audio runs at p95 throughout.
+
+    THOSE TWO COST FIGURES WERE £26.62 AND £55.00 HERE until 5 Dec 2026,
+    because they were priced off the raw ledger mean of £0.1082. The ledger
+    was understating Claude twice over - 3x on the model rate, plus a
+    breakdown chain it never billed at all - and the corrected consultation
+    is £0.1696. See the header for both measurements. Nothing about the tier
+    changed; what it costs to serve was simply never known until now.
 
     UP FROM £295, on 5 Dec 2026. Not to match ClinicTalk, which was the
     original reason for £295 and is the wrong comparison: they sell AI only,
     so the tier they compete with is Premium at £170, not this one. The
-    reason is that £295 cleared £12.13 at the fair-use cap - the tier was
-    twelve pounds from underwater on the load its own card promises - and
+    reason is that £295 was UNDERWATER at the fair-use cap - minus £11.84 at
+    mean audio and minus £25.16 at p95, on the load its own card promises.
+    This said "cleared £12.13" when only the model rate had been corrected;
+    the unbilled chain took it the rest of the way past zero. And
     that this is a capacity-rationed product. Ten reviews is 3.3 hours of a
     person, so two reviewers at five hours a week cap the business near
     fifty Intensive customers a cohort. A product you cannot make more of
