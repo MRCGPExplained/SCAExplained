@@ -174,13 +174,26 @@ export interface RuleBand {
  * Kept at its original case for the same reason.
  */
 function short(text: string): string {
+  /*
+    The leading label is KEPT.
+
+    This used to discard anything before a ": " in the first 24 characters,
+    on the reasoning that "Safety-net: advise the patient…" reads better
+    without it. That was a rule written for one example. Station 67 is a
+    nine-symptom review whose items are labelled by complaint — "Knee pain:
+    Likely mechanical or linked to osteoarthritis…" and "Back pain: Likely
+    mechanical in nature…" — and stripping the label leaves two quotes that
+    are nearly the same words and name no body part, in the one sentence
+    whose job is to tell the candidate WHICH item they missed.
+
+    The example that motivated the strip can no longer reach this function
+    anyway: safety netting may not be an essential criterion, and short() is
+    only ever called on an essential.
+  */
   const t = text.trim().replace(/\s+/g, " ");
-  // Strip a short colon-separated label: "Safety-net: advise the patient…"
-  const colon = t.indexOf(": ");
-  const head = colon > 0 && colon < 24 ? t.slice(colon + 2) : t;
-  if (head.length <= 72) return head;
-  const cut = head.lastIndexOf(" ", 72);
-  return `${head.slice(0, cut > 40 ? cut : 72).trimEnd()}…`;
+  if (t.length <= 72) return t;
+  const cut = t.lastIndexOf(" ", 72);
+  return `${t.slice(0, cut > 40 ? cut : 72).trimEnd()}…`;
 }
 
 /**
@@ -229,12 +242,22 @@ function composeReason(
     first = `Neither of ${TURNS_ON} was addressed.`;
   }
 
-  // Sentence two: what coverage of the whole plan then did to that.
+  /*
+    Sentence two: what coverage then did to that.
+
+    Every branch says "the plan as a whole", and means it. Two of them used
+    to say "the rest of the plan", which was false twice over: pct is
+    coverage of ALL the items, essentials included, and in the
+    stepUpBlocked branch it is dragged down by the very item the sentence
+    before has just said was missed. Reporting a rest-of-plan figure
+    instead would be worse, not better — the number quoted here has to be
+    the number that actually moved the grade.
+  */
   if (stepUpBlocked) {
-    return `${first} Coverage of the rest of the plan was strong at ${pct}%, but that cannot stand in for an item the case turns on.`;
+    return `${first} Coverage of the plan as a whole was strong at ${pct}%, but that cannot stand in for an item the case turns on.`;
   }
   if (step > 0) {
-    return `${first} The rest of the plan was carried through as well, at ${pct}% coverage, which lifts the grade.`;
+    return `${first} The plan as a whole was carried through too, at ${pct}% coverage, which lifts the grade.`;
   }
   if (step < 0) {
     return `${first} The plan as a whole reached only ${pct}% coverage, which brings the grade down.`;
