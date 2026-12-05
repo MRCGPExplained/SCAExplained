@@ -130,6 +130,10 @@ type RecordingDetail = {
   sent_to_candidate_at: string | null;
   cm_item_states: CmItemStates | null;
   doctor_user_id: string;
+  // The GP whose marks the examiner_* columns hold. Fetched all along by
+  // select("*") and simply never declared, so the gate below could not ask
+  // the one question that distinguishes a reviewer from a reader.
+  examiner_id: string | null;
   observer_user_ids: string[] | null;
   is_trial: boolean;
   examiners: { name: string } | null;
@@ -204,8 +208,21 @@ export default async function RecordingDetailPage({
 
   if (!rec) notFound();
 
-  /** Whose consultation this is. Never forged, unlike isDoctor above. */
-  const viewerIsDoctor = !!viewer && rec.doctor_user_id === viewer.id;
+  /*
+    `viewerIsDoctor` used to be declared here — "whose consultation this is,
+    never forged, unlike isDoctor above" — and nothing used it. The
+    read-marker it was written for had already moved on to recordingRole(),
+    which asks "was this person in the room" instead, and the history of
+    that move is the comment below.
+
+    Deleted rather than kept, because a documented variable that answers a
+    plausible-sounding question and is wired to nothing is a trap, and it
+    caught the first draft of showExaminerGrades: `!viewerIsDoctor` looked
+    like the way to keep a GP's draft off a candidate's report, and it
+    silently blanked a reviewing GP's own preview instead. The gate needed
+    "are these marks yours", which is examiner_id, and nothing on this page
+    needs the doctor comparison any more.
+  */
 
   /*
     A report is readable by whoever has the link.
@@ -251,7 +268,7 @@ export default async function RecordingDetailPage({
     AI's, and 23 have no cm_item_states at all. The review form pre-fills
     each comment box with the AI's paragraph (ExaminerReviewClient.tsx,
     `rec.examiner_comment_* ?? rec.ai_comment_*`), and a GP who changes the
-    dropdown and saves stores the AI's words as their own. On 8 recordings
+    dropdown and saves stores the AI's words as their own. On 7 recordings
     the saved grade differs from the AI's for a domain whose paragraph is
     the AI's verbatim — a Pass chip above prose arguing a Fail, and nothing
     in the row to show which one a candidate should believe.
@@ -262,20 +279,38 @@ export default async function RecordingDetailPage({
     the GP saying they are finished, it is never cleared, and it is the same
     test the envelope and arrivedAt already use.
 
-    The examiner clause stays because 381a7ea added it for a real need — an
+    An examiner clause stays because 381a7ea added one for a real need — an
     examiner previewing a report before sending it has to see their own
     draft, or they are checking the AI's work instead of their own. That is
     a reason to show the draft to the EXAMINER, never a reason to show it to
     the candidate.
 
-    And `!viewerIsDoctor`, because both people reviewing for this product
-    are also customers of it. Without it a GP opening their own unsent
-    report gets somebody else's draft marks on it, purely because they
-    happen to hold an examiner cookie — the same way being an examiner used
-    to cancel out being the candidate for the read-marker above.
+    `reviewingThis` is that clause, and it asks the only question that
+    actually separates the two: is the person looking the GP whose marks
+    these are. examiner_id is written in the same payload as the three
+    domain grades (app/examiner/actions.ts, submitExaminerReviewAction), so
+    it is set on exactly the rows where hasExaminerGrades is true, and
+    getExaminer() resolves the signed-in user's email against the examiners
+    table — no cookie, and nothing a viewer can assert for themselves.
+
+    It replaced `!viewerIsDoctor`, which was aimed at the same thing and hit
+    the wrong target. Both people reviewing for this product are also
+    customers of it, so the worry was a GP opening their OWN unsent report
+    and finding someone else's draft marks on it. But viewerIsDoctor cannot
+    tell that apart from a GP reviewing their own recording — and in that
+    second case it cancelled the clause and served them the AI's report on
+    the very request Preview Report navigates to: AI grades as soft
+    estimate pills, AI paragraphs, AI skills, no overall summary, no voice
+    note, no "Marked by Dr", and nothing on the page to explain why. It
+    reads as a failed save, and pressing Send then publishes marks the
+    preview never showed them. Nothing blocks that path: /betatest writes
+    doctor_user_id as the signed-in user's own id, and no self-review guard
+    exists anywhere under app/examiner. Latent rather than live — no row
+    today has a doctor whose email is on the examiners table — which is
+    exactly the kind of bug that waits.
   */
-  const showExaminerGrades =
-    isFinal || (!!examiner && !viewerIsDoctor && hasExaminerGrades);
+  const reviewingThis = !!examiner && rec.examiner_id === examiner.id;
+  const showExaminerGrades = isFinal || (reviewingThis && hasExaminerGrades);
 
   const skillsAssessment = rec.skills_assessment as SkillsAssessment | null;
   const aiSkills: SkillAnswer[] = Array.isArray(skillsAssessment?.skills) ? skillsAssessment.skills : [];
@@ -316,9 +351,10 @@ export default async function RecordingDetailPage({
     opened the report, nothing was stamped, and the badge came back every
     time. Both the people reviewing for this product are also customers of it.
 
-    The question is only ever "is this my consultation", which is what
-    viewerIsDoctor answers. An examiner opening someone else's report fails
-    it honestly, which is all `!examiner` was ever there to achieve.
+    The question was then taken to be "is this my consultation", answered by
+    a `viewerIsDoctor` that compared doctor_user_id to the signed-in user.
+    An examiner opening someone else's report failed it honestly, which is
+    all `!examiner` was ever there to achieve.
   */
   /*
     And now it is not "is this my consultation" either, because a report is
@@ -723,8 +759,9 @@ export default async function RecordingDetailPage({
                 <div className="flex flex-col items-start gap-2">
                   {/* showExaminerGrades is the test for "a GP has finished
                       with this", which is exactly when the precise band is
-                      earned. Not "a GP has marked it": marks save as they are
-                      typed, and a band is not earned by being mid-thought. */}
+                      earned. Not "a GP has marked it": Save Draft writes all
+                      three grades for a GP who is still deciding, and a band
+                      is not earned by being mid-thought. */}
                   <GradePill grade={grades[key]} domain={key} estimate={!showExaminerGrades} />
                   <span className="text-[13px] font-bold" style={{ color: NAVY }}>{label}</span>
                 </div>
@@ -803,15 +840,23 @@ export default async function RecordingDetailPage({
           candidate is looking at a fail with no report in their hands, and
           the thing the note asks them to consider is still open to them.
 
-          The wrinkle this used to accept is gone. An examiner who had graded
-          all three domains but not yet sent flipped the whole report over to
-          their grades, so in that window the note sat under a human's fail
-          while saying "AI marking" — six recordings were in that state, and
-          hiding the note there was judged to cost more than it saved. The
-          gate itself was the problem: showExaminerGrades now opens on
-          sent_to_candidate_at, so a grade the candidate can see before the
-          report arrives is always the AI's, and the note and the grade it
-          sits under can no longer come from different hands.
+          The wrinkle this used to accept is gone FOR THE CANDIDATE, which is
+          who the note is addressed to. An examiner who had graded all three
+          domains but not yet sent flipped the whole report over to their
+          grades for everyone, so in that window the note sat under a human's
+          fail while saying "AI marking" — six recordings were in that state,
+          and hiding the note there was judged to cost more than it saved.
+          The gate was the problem: showExaminerGrades now needs
+          sent_to_candidate_at, or a viewer who is the GP reviewing this very
+          recording, so any grade a CANDIDATE sees before the report arrives
+          is the AI's and the note cannot contradict it.
+
+          It still contradicts itself on the reviewing GP's own preview,
+          where the grades are theirs and this note calls them the AI's.
+          Left alone: the sentence is addressed to a candidate deciding
+          whether to spend a review, the GP previewing is not that reader,
+          and gating it a fourth way to spare them a line that is not for
+          them would cost more than the same judgement cost last time.
 
           Now the FALLBACK, not the main path. Where a breakdown exists these
           same words live at the top of the See details dialog, beside the
