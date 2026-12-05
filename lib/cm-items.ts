@@ -206,40 +206,148 @@ const BAND_SYSTEM = [
   expected management does not ask about goes unmentioned. That is a real
   loss, taken deliberately, because the alternative was a comment that
   flagged wrong content wrongly.
+
+  The band is deliberately NOT given to this pass. The comment walks the
+  marksheet in order and nothing else, so there is no closing move for it
+  to make - and a comment that cannot see the band cannot announce it.
+  Telling it not to mention the band would be an instruction; withholding
+  the band is a control.
 */
 const COMMENT_SYSTEM = [
   "You are writing the Clinical Management feedback for one SCA",
   'consultation, addressed to the candidate as "you".',
   "",
-  "You are given the expected management for this case, whether the candidate",
-  "did, partly did, or did not do each item, the candidate's own words where",
-  "they were found, and the band awarded. That is all the evidence there is.",
+  "You are given the expected management for this case, item by item, with",
+  "what the candidate did and did not say for each, in the candidate's own",
+  "words where they were found. That is all the evidence there is.",
   "",
-  "You have NOT seen the transcript. Do not speculate about anything you were",
-  "not given, and never state the candidate said something that no quote",
-  "below supports.",
+  "You have NOT seen the transcript. Do not speculate about anything you",
+  "were not given, and never state the candidate said something that no",
+  "quote below supports.",
   "",
   "Do not reference guidelines, legislation, or any outside source, and do",
   "not assess whether the expected management is itself correct. It is the",
   "standard for this case. You are saying which parts of it were met, not",
   "auditing it.",
   "",
-  "Quote the candidate's own words where you have them, briefly, in single",
-  "quotes.",
+  "You answer with ONE ENTRY PER ITEM, carrying that item's number and one",
+  "sentence of at most 25 words. Every item gets an entry, in the order",
+  "given. An item with nothing left out still gets one - credit it in a few",
+  "words and move on; it is the candidate's work and they should hear it.",
+  "An item with nothing covered gets the suggestion alone.",
   "",
-  "Open with what was covered. Then name what was missing and be specific -",
-  "which items, and which parts of them. Close by tying it to the band.",
+  "Some items show a \"did NOT\" list and some do not. An item with no",
+  '"did NOT" list is complete as far as you are concerned: credit it in a',
+  "few words and offer nothing. Never suggest an addition to an item that",
+  "has no \"did NOT\" list, however obvious the gap might seem - the",
+  "candidate is shown a breakdown that marks that item as met, and a",
+  "suggestion against it would contradict what they can see.",
   "",
-  "Four or five sentences, between 500 and 700 characters. Second person",
-  "throughout. No headings, no lists.",
+  "Within a sentence: say what the candidate covered, in their own words in",
+  "single quotes where you have them, and then what to consider next time",
+  "if anything was left out.",
+  "",
+  "The numbers go in the index field, never in the text. Never write",
+  '"item 1", "for item 2", or any item number in a sentence - name the',
+  "thing itself, the way a GP would say it out loud.",
+  "",
+  "EVERY forward-looking suggestion is an invitation, not an instruction.",
+  'Build it on the word "consider": "consider also checking ...", "you',
+  'might consider ...", "it would be worth considering ...". Never write',
+  '"include", "make sure", "remember to", "you should", "you need to", or',
+  'a bare imperative such as "next time, advise her to ...". A suggestion',
+  "that could be read as an order has been written the wrong way round -",
+  "the candidate is weighing up what to do differently, and you are",
+  "offering them options, not telling them what to do.",
+  "",
+  "This is a summary, not an inventory. Where one item has several missing",
+  "parts, group them into a single suggestion rather than listing each one,",
+  "and name the theme instead of reciting the list. The candidate is shown",
+  "the full item-by-item breakdown separately, so you do not have to",
+  "reproduce it here.",
+  "",
+  "Never mention a band, a grade, a mark, a score, a pass or a fail, and do",
+  "not say how the consultation was judged overall. You are describing what",
+  "was and was not covered, and what to add next time. Nothing else.",
+  "",
+  "Second person throughout. The report joins the entries into a single",
+  "paragraph, so write each as a plain sentence - no opening summary, no",
+  "closing verdict, no headings, no bullets, no numbering.",
 ].join("\n");
 
+/*
+  One field.
+
+  An earlier cut split the comment into named fields so the join could fix
+  their order. With a single in-order walk there is nothing left to order,
+  and the ordering now comes from the list the model is given.
+*/
+/*
+  One entry per item, not one blob of prose.
+
+  Asked for "three to five sentences, in order", the pass dropped station
+  139's only fully-covered item: the driving advice had nothing to suggest,
+  so it was not worth a sentence. Order and completeness were both left to
+  an instruction, and completeness is the one that broke.
+
+  An entry per item makes both structural. joinComment() sorts on index, so
+  the order cannot come out wrong, and it can see when an item has no entry
+  rather than the omission passing silently.
+*/
 const COMMENT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["comment"],
-  properties: { comment: { type: "string" } },
+  required: ["entries"],
+  properties: {
+    entries: {
+      type: "array",
+      description:
+        "One entry per expected-management item, in the order given, including items with nothing left out.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["index", "text"],
+        properties: {
+          index: {
+            type: "integer",
+            description: "The item's number, exactly as given.",
+          },
+          text: {
+            type: "string",
+            description:
+              "One sentence, at most 25 words: what the candidate covered, and what to consider next time if anything was left out.",
+          },
+        },
+      },
+    },
+  },
 };
+
+/*
+  The comment is the entries in index order, joined into a paragraph.
+
+  A missing entry is logged rather than thrown: the states, the band and
+  the breakdown are already earned by this point, and a short comment is
+  worth more to a candidate than no report at all. The log is there so a
+  pass that starts skipping items is visible instead of silent.
+*/
+function joinComment(out: unknown, scored: CmItem[]): string {
+  const raw = (out as { entries?: { index?: number; text?: string }[] })?.entries;
+  if (!Array.isArray(raw)) return "";
+  const byIndex = new Map<number, string>();
+  for (const e of raw) {
+    const text = String(e?.text ?? "").trim();
+    if (typeof e?.index === "number" && text) byIndex.set(e.index, text);
+  }
+  const missing = scored.filter((s) => !byIndex.has(s.index)).map((s) => s.index);
+  if (missing.length) {
+    console.warn(`[cm-items] comment skipped item(s) ${missing.join(", ")}`);
+  }
+  return scored
+    .map((s) => byIndex.get(s.index))
+    .filter((t): t is string => !!t)
+    .join(" ");
+}
 
 const BAND_SCHEMA = {
   type: "object",
@@ -527,6 +635,40 @@ export async function computeCmItemStates(
     band are the useful part and are already earned; an empty comment reads
     as "no comment", which the report already knows how to show.
   */
+  /*
+    One section, in marksheet order.
+
+    Two earlier cuts grouped the items - three ways, then two - and both
+    read worse than they sound. Bucketing reorders the marksheet, so on 139
+    the driving advice (5th) opened the comment and the face-to-face
+    assessment (1st) came after it; the See Details modal lists items in
+    marksheet order, so a comment that jumps around cannot be read beside
+    it. Opening on a separate line of praise read stranger still on a fail.
+
+    So the comment walks every item once, in the order the marksheet gives
+    them, crediting what was covered as it reaches it. Order is the only
+    structure, and it comes from this list rather than from an instruction.
+
+    Each item carries what was said, and - only where there is something
+    to suggest - what was not. An item whose state is "done" is shown its
+    done parts alone, so the pass cannot suggest anything against it.
+
+    That gate is the state, not completeness, and it is there to stop the
+    comment contradicting its own breakdown. A "done" item shows a green
+    circle in See Details; a comment that then tells the candidate to add
+    something to it hands them a green circle and a criticism of the same
+    item, which is the defect that started this whole module. On 139 that
+    was item 2: ECG, FBC, U+Es and TFTs ordered, LFTs not, 4 parts of 5,
+    green - and the comment kept telling the candidate about the LFTs.
+
+    The price is real: a "done" item can be missing up to half its parts
+    under stateFor()'s 0.5 threshold, and those parts are now mentioned
+    nowhere. Suggestions belong to the amber and red items, which is where
+    a candidate's attention should go anyway.
+  */
+  const quoted = (p: CmPart) =>
+    `   - ${p.text}${p.quote ? `  [said: "${p.quote}"]` : ""}`;
+
   const commentOut = await call(
     model,
     COMMENT_SYSTEM,
@@ -534,19 +676,18 @@ export async function computeCmItemStates(
       {
         type: "text",
         text:
-          `Band awarded: ${band.band}\n\n` +
-          "EXPECTED MANAGEMENT, with what the candidate did:\n" +
+          "THE EXPECTED MANAGEMENT, in order, with what was and was not said:\n" +
           scored
             .map((s) => {
-              const head = `${s.index}. [${stateWord[s.state]}] ${s.text}`;
-              const parts = s.parts
-                .map((pt) =>
-                  pt.done
-                    ? `   - did: ${pt.text}${pt.quote ? ` — said: "${pt.quote}"` : ""}`
-                    : `   - did NOT: ${pt.text}`
-                )
-                .join("\n");
-              return parts ? `${head}\n${parts}` : head;
+              const did = s.parts.filter((p) => p.done);
+              const not = s.state === "done" ? [] : s.parts.filter((p) => !p.done);
+              return [
+                `${s.index}. ${s.text}`,
+                ...(did.length ? ["  did:", ...did.map(quoted)] : []),
+                ...(not.length
+                  ? ["  did NOT:", ...not.map((p) => `   - ${p.text}`)]
+                  : []),
+              ].join("\n");
             })
             .join("\n"),
       },
@@ -558,7 +699,7 @@ export async function computeCmItemStates(
     items: scored,
     band: band.band as CmBand,
     reason: String(band.reason ?? ""),
-    comment: String(commentOut?.comment ?? ""),
+    comment: joinComment(commentOut, scored),
     pct: pctFor(scored),
     model,
     computedAt: new Date().toISOString(),
