@@ -87,7 +87,7 @@ export function CmSeeDetails({
                 className="font-display font-extrabold text-[17px] mb-4"
                 style={{ color: DARK }}
               >
-                Clinical management, item by item
+                Clinical Management
               </h2>
 
               {/*
