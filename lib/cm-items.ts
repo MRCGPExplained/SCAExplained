@@ -28,6 +28,22 @@
 export type ItemState = "done" | "partial" | "not_done";
 export type CmBand = "CP" | "P" | "F" | "CF";
 
+/*
+  One part of one item, with the candidate's own words where they were found.
+
+  The quote was always being returned — the check schema has required it from
+  the start, since "if you cannot quote it, the answer is no" is what keeps
+  the check honest — and it was always being thrown away, counted and
+  discarded. Keeping it costs nothing and is what lets a green circle be
+  audited rather than believed, and what lets the comment pass below say what
+  the candidate actually said instead of only which box was ticked.
+*/
+export interface CmPart {
+  text: string;
+  done: boolean;
+  quote: string;
+}
+
 export interface CmItem {
   index: number;
   text: string;
@@ -35,12 +51,14 @@ export interface CmItem {
   doneParts: number;
   totalParts: number;
   isSafetyNetting: boolean;
+  parts: CmPart[];
 }
 
 export interface CmItemStates {
   items: CmItem[];
   band: CmBand;
   reason: string;
+  comment: string;
   pct: number;
   model: string;
   computedAt: string;
@@ -158,6 +176,68 @@ const BAND_SYSTEM = [
   "",
   "Give the band, and one sentence naming what decided it.",
 ].join("\n");
+
+/*
+  PASS 3. The comment, from the states and the quotes and nothing else.
+
+  This exists because the band and the comment used to be produced by
+  different calls with different information, and they contradicted each
+  other in front of a candidate. On station 139 the breakdown showed a green
+  circle for driving advice — the candidate gave it, 1 part of 1 — while the
+  report comment called that same advice "inaccurate and potentially
+  harmful", because the grading call had DVLA guidance in its training and
+  the marksheet did not.
+
+  Both were right about the question they were asked. The circle answered
+  "did you do what the marksheet asks"; the comment answered "was the advice
+  correct". A candidate cannot see that distinction, and should not have to.
+
+  So the comment is written from the same evidence as the band: which items
+  were met, and in whose words. It is never given the transcript, which is
+  what makes it unable to reach for outside guidance — the same structural
+  constraint as the band pass, for the same reason. The instruction below
+  not to audit the marksheet is belt and braces; the control is the missing
+  transcript.
+
+  The cost of this: a comment built only from the marksheet CANNOT tell a
+  candidate their clinical content was wrong, even when it was. Anything the
+  expected management does not ask about goes unmentioned. That is a real
+  loss, taken deliberately, because the alternative was a comment that
+  flagged wrong content wrongly.
+*/
+const COMMENT_SYSTEM = [
+  "You are writing the Clinical Management feedback for one SCA",
+  'consultation, addressed to the candidate as "you".',
+  "",
+  "You are given the expected management for this case, whether the candidate",
+  "did, partly did, or did not do each item, the candidate's own words where",
+  "they were found, and the band awarded. That is all the evidence there is.",
+  "",
+  "You have NOT seen the transcript. Do not speculate about anything you were",
+  "not given, and never state the candidate said something that no quote",
+  "below supports.",
+  "",
+  "Do not reference guidelines, legislation, or any outside source, and do",
+  "not assess whether the expected management is itself correct. It is the",
+  "standard for this case. You are saying which parts of it were met, not",
+  "auditing it.",
+  "",
+  "Quote the candidate's own words where you have them, briefly, in single",
+  "quotes.",
+  "",
+  "Open with what was covered. Then name what was missing and be specific -",
+  "which items, and which parts of them. Close by tying it to the band.",
+  "",
+  "Four or five sentences, between 500 and 700 characters. Second person",
+  "throughout. No headings, no lists.",
+].join("\n");
+
+const COMMENT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["comment"],
+  properties: { comment: { type: "string" } },
+};
 
 const BAND_SCHEMA = {
   type: "object",
@@ -332,6 +412,12 @@ export async function computeCmItemStates(
       doneParts,
       totalParts: p.parts.length,
       isSafetyNetting: p.isSafetyNetting,
+      parts: p.parts.map((text, j) => ({
+        text,
+        done: !!answers[j]?.done,
+        // Empty on a no, by the check contract: no quote, no yes.
+        quote: answers[j]?.done ? String(answers[j]?.quote ?? "") : "",
+      })),
     };
   };
 
@@ -366,10 +452,48 @@ export async function computeCmItemStates(
   );
   if (!band?.band) return null;
 
+  /*
+    PASS 3, and it is given the band that pass 2 just awarded, so the three
+    stages agree by construction: the states decide the band, the band and
+    the states decide the comment. Nothing downstream can disagree with
+    anything upstream, because nothing downstream has its own evidence.
+
+    A failure here costs the comment, not the breakdown. The states and the
+    band are the useful part and are already earned; an empty comment reads
+    as "no comment", which the report already knows how to show.
+  */
+  const commentOut = await call(
+    model,
+    COMMENT_SYSTEM,
+    [
+      {
+        type: "text",
+        text:
+          `Band awarded: ${band.band}\n\n` +
+          "EXPECTED MANAGEMENT, with what the candidate did:\n" +
+          scored
+            .map((s) => {
+              const head = `${s.index}. [${stateWord[s.state]}] ${s.text}`;
+              const parts = s.parts
+                .map((pt) =>
+                  pt.done
+                    ? `   - did: ${pt.text}${pt.quote ? ` — said: "${pt.quote}"` : ""}`
+                    : `   - did NOT: ${pt.text}`
+                )
+                .join("\n");
+              return parts ? `${head}\n${parts}` : head;
+            })
+            .join("\n"),
+      },
+    ],
+    COMMENT_SCHEMA
+  );
+
   return {
     items: scored,
     band: band.band as CmBand,
     reason: String(band.reason ?? ""),
+    comment: String(commentOut?.comment ?? ""),
     pct: pctFor(scored),
     model,
     computedAt: new Date().toISOString(),
