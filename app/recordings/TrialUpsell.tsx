@@ -138,7 +138,7 @@ export function TrialUpsell({ viewerRole }: { viewerRole: Role }) {
 
   const body = wasDoctor
     ? "You got a predicted score, written feedback on all three domains and a transcript, on a case you did ten minutes ago. There are 245 more, and real GPs who will mark them."
-    : "You watched a consultation get marked against the same domains the RCGP examiners use. The doctor's chair is where the practice actually happens, and the whole bank is open from £80.";
+    : `You watched a consultation get marked against the same domains the RCGP examiners use. The doctor's chair is where the practice actually happens, and the whole bank is open from ${planPrice(PLANS.starter)}.`;
 
   return (
     <>

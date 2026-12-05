@@ -24,8 +24,8 @@ function Tick() {
  * letting them be compared plainly is the point.
  *
  * No monthly-equivalent price either. Dividing by a twelve-month term turns
- * £295 into £24.60 and flatters it; dividing a four-month price by four
- * turns it into £73.75 and does the opposite.
+ * £325 into £27.08 and flatters it; dividing a four-month price by four
+ * turns it into £81.25 and does the opposite.
  */
 export function PlanCards({ source }: { source?: string } = {}) {
   return (

@@ -23,23 +23,24 @@
  *
  * WHERE THE MONEY GOES, per consultation: Deepgram £0.0739, Daily £0.0191,
  * Claude £0.0156. Transcription is 68% of it and the AI grading is 1.6p.
- * That is why unlimited AI is cheap to promise and why an allowance on
- * gradings was never protecting anything.
+ * Recording and transcribing alone, with nothing graded, is £0.0930. That is
+ * why unlimited AI is cheap to promise and why an allowance on gradings was
+ * never protecting anything.
  *
- * A GP REVIEW COSTS £20 TO BUY AND £0 TODAY, and every number below is built
- * on the £20. Three figures get confused here, so all three:
+ * A GP REVIEW COSTS £20 AND IS FIXED AT £20. Brandon settled this on
+ * 5 Dec 2026 after the question was put directly: an earlier version of this
+ * file stress-tested the top-up ladder at £28 on the theory that a hired
+ * reviewer would cost more than a founder accepts. That theory is retired.
+ * Three figures still get confused, so all three:
  *
- *   £0   what a review actually costs right now. Brandon and his cofounder
- *        are the first two reviewers and they are not paying themselves, so
- *        no money leaves the business for one.
- *   £20  what a review costs once a third reviewer is hired, and what every
- *        number here is built on: £200 of Intensive's £295 is ten of these.
- *        Pricing on £0 would be pricing on founder time being free. Because
- *        the £20 IS costed below, nothing here has to be rebuilt when a paid
- *        reviewer starts - the margins already assume one.
+ *   £0   what a review costs in cash right now. Brandon and his cofounder
+ *        are the first two reviewers and they are not paying themselves.
+ *   £20  the rate, and what every number below is built on: £200 of
+ *        Intensive's £325 is ten of these. Pricing on £0 would be pricing
+ *        on founder time being free, so the margins already assume a paid
+ *        reviewer and nothing here has to be rebuilt when one starts.
  *   £4   a guess in pricing_config from before anyone knew, and the one
- *        value in that table that was never measured. It is neither of the
- *        above.
+ *        value in that table that was never measured.
  *
  * pricing_config is DELIBERATELY LEFT AT £4 for now: consultation_costs
  * pins a pricing_version_id per row, so moving it to £20 would start
@@ -49,9 +50,9 @@
  *
  * EVERY TIER IS JUDGED ON ITS OWN MARGIN, NOT AGAINST THE TIER BELOW IT.
  * That is a deliberate decision and it was argued out, so here is the
- * argument. Priced incrementally, Intensive looks bad: once Premium is £149
- * with unlimited AI and the same bank, the only thing £146 of extra price
- * buys is ten reviews costing £200, so the STEP loses £56 a sale. Three
+ * argument. Priced incrementally, Intensive looks bad: once Premium is £170
+ * with unlimited AI and the same bank, the only thing £155 of extra price
+ * buys is ten reviews costing £200, so the STEP loses £45 a sale. Three
  * separate reviews called that fatal.
  *
  * It is not, because the step is not a thing anybody buys. Intensive's buyer
@@ -61,42 +62,52 @@
  * payout is what is being sold, not a cost to be squeezed. Judge the tier on
  * whether it clears its own costs with the reviewers paid, which it does.
  *
- * WHAT THE THREE TIERS ACTUALLY CLEAR. Stripe is 1.5% + £0.20. "Bank once"
- * is grading all 246 cases, which is what a candidate who works through the
- * product really spends; the p95 column is the honest pessimistic one.
+ * WHAT THE THREE TIERS CLEAR, AT BOTH THE LIKELY AND THE PROMISED LOAD.
+ * Stripe is 1.5% + £0.20. Two columns, because they answer different
+ * questions and an earlier version of this file only had the first:
  *
- *                  price  Stripe  payout  headroom   bank once    margin
- *   Starter          £80   £1.40      £0    £78.60  £16.2/£19.6  £62.4/£59.0
- *   Premium         £149   £2.44      £0   £146.57  £26.6/£32.1  £119.9/£114.5
- *   Intensive       £295   £4.63    £200    £90.38  £26.6/£32.1  £63.8/£58.3
+ *   "bank once" is grading all 246 cases, which is what a candidate who
+ *   works through the product really spends. Starter's column is 150, its
+ *   allowance, because that is where it stops.
  *
- * All three are healthy at every cost level in the measured distribution,
- * Intensive included and with its reviewers fully paid.
+ *   "at the cap" is FAIR_USE_RECORDINGS, 600 recordings in 122 days - what
+ *   the plan actually promises and the most anyone can take. Starter is
+ *   cheaper there than the others because its 150-grading cap bites: 600
+ *   recordings at £0.0930 plus 150 gradings at £0.0156.
+ *
+ *              price  Stripe  payout   bank once        at the cap
+ *   Starter      £90   £1.55      £0  £72.2/£68.9     £30.3/£18.4
+ *   Premium     £170   £2.75      £0  £140.6/£135.2   £102.3/£89.0
+ *   Intensive   £325   £5.08    £200   £93.3/£87.8     £55.0/£41.7
+ *
+ * (mean / p95 in each column. Starter's p95 at the cap is scaled from the
+ * component split rather than measured, so treat it as approximate.)
+ *
+ * STARTER IS THE THIN ONE, which reverses what this file used to say. At
+ * £18.4 it has the least slack of the three at full fair use, and the only
+ * thing keeping it positive is the 150-grading cap - recording is uncapped
+ * per plan and is 96% of Starter's cost at the ceiling. The tier that looks
+ * safest on the bank-once column is the most exposed on the other.
+ *
+ * INTENSIVE BREAKS EVEN AT £29.33 A REVIEW on the bank-once column and
+ * £25.50 at the cap, both comfortably above the £20 rate. The £295 version
+ * of this tier broke even at £26.38 and cleared £12.13 at the cap, which is
+ * what the rise to £325 was for.
  *
  * THE ONE THING NOT IN THAT TABLE, OR IN ANY LEDGER: fixed costs. Vercel Pro
  * $20/mo plus Supabase Pro $25/mo is about £35.55 a month, £142.20 per
  * 4-month cohort. consultation_costs is a record of metered provider charges
  * and allocating rent into it would turn a measurement into a model, so it
- * stays out - but it means /admin/economics reports GROSS margin. Three
- * paying customers a cohort covers the whole infrastructure bill. Below
- * that, overhead is the dominant cost of the business and the per-customer
- * margins above are not what is kept.
+ * stays out - but it means /admin/economics reports GROSS margin. Two paying
+ * customers a cohort covers the whole infrastructure bill. Below that,
+ * overhead is the dominant cost of the business and the per-customer margins
+ * above are not what is kept.
  *
- * THE CEILING IS £19.26 AND NO ALLOWANCE CHANGES IT. Grading the bank once
- * costs £31.12 at the average, which is what a candidate who works through
- * the cases actually spends. That is the most Intensive can earn from such a
- * candidate whatever this number says, because the cost follows what people
- * do rather than what the card promises. The allowance only binds people who
- * would go past 246, and they are already the ones costing money.
- *
- * At the 15.5 gradings actually measured the margin is £48.41, on a sample
- * of two candidates, which is not enough to know how rare a heavy user is.
- *
- * STARTER AND PREMIUM ARE FINE AT EVERY COST LEVEL. Starter clears £60.37 at
- * the worst case and Premium £36.45; Premium could afford 455 gradings at
- * worst-case cost and promises 300. Intensive is the exception because £240
- * of its £295 leaves the business before anything is graded: it is a GP
- * review product that includes AI, not a plan with a margin.
+ * THE REAL CEILING IS WHAT PEOPLE DO, NOT WHAT THE CARD PROMISES. Nobody is
+ * made to use 600 recordings, and the two accounts measured so far managed
+ * 37 and 35 over five weeks - and both are testers, not candidates. There is
+ * no candidate usage data at all yet, and no sale has been taken, so the
+ * "at the cap" column is a solvency check rather than a forecast.
  */
 export type PlanKey = "starter" | "premium" | "intensive";
 
@@ -176,7 +187,7 @@ export const PLANS: Record<PlanKey, Plan> = {
   starter: {
     key: "starter",
     name: "Starter",
-    pricePence: 8000,
+    pricePence: 9000,
     aiGradings: 150,
     gpReviews: 0,
     months: 4,
@@ -190,7 +201,7 @@ export const PLANS: Record<PlanKey, Plan> = {
   premium: {
     key: "premium",
     name: "Premium",
-    pricePence: 14900,
+    pricePence: 17000,
     aiGradings: FAIR_USE_AI,
     gpReviews: 0,
     months: 4,
@@ -202,14 +213,24 @@ export const PLANS: Record<PlanKey, Plan> = {
     ],
   },
   /*
-    £295 = £200 of contracted review work (10 x £20) + £95 to the business,
-    before Stripe takes £4.63 and before any AI. That leaves £90.38, and
-    grading the whole bank costs £26.64, so the tier clears £63.76 with its
-    reviewers fully paid.
+    £325 = £200 of contracted review work (10 x £20) + £125 to the business,
+    before Stripe takes £5.08 and before any AI. That leaves £119.92, and
+    grading the whole bank costs £26.62, so the tier clears £93.30 with its
+    reviewers fully paid - and £55.00 if someone takes the full 600.
+
+    UP FROM £295, on 5 Dec 2026. Not to match ClinicTalk, which was the
+    original reason for £295 and is the wrong comparison: they sell AI only,
+    so the tier they compete with is Premium at £170, not this one. The
+    reason is that £295 cleared £12.13 at the fair-use cap - the tier was
+    twelve pounds from underwater on the load its own card promises - and
+    that this is a capacity-rationed product. Ten reviews is 3.3 hours of a
+    person, so two reviewers at five hours a week cap the business near
+    fifty Intensive customers a cohort. A product you cannot make more of
+    should be rationed by price.
 
     TEN, DOWN FROM TWELVE. Twelve left £50.38 for AI and margin and broke on
-    a heavy user. Ten leaves £90.38 and does not. The two reviews bought £40
-    of headroom and three and a half hours of a person back.
+    a heavy user. Ten leaves £119.92 and does not. The two reviews bought
+    £40 of headroom and three and a half hours of a person back.
 
     Read the header on why this tier is judged standalone and not against
     Premium below it.
@@ -217,7 +238,7 @@ export const PLANS: Record<PlanKey, Plan> = {
   intensive: {
     key: "intensive",
     name: "Intensive",
-    pricePence: 29500,
+    pricePence: 32500,
     aiGradings: FAIR_USE_AI,
     gpReviews: 10,
     months: 4,
