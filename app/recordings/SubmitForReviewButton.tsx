@@ -198,10 +198,12 @@ export function SubmitForReviewButton({
                       opacity: toppingUp ? 0.7 : 1,
                     }}
                   >
-                    {/* Read from the table, never typed. This button said
-                        £28 for a day after the ladder moved to £30, which is
-                        the exact failure the one-table rule in lib/topups.ts
-                        exists to prevent. */}
+                    {/* Read from the table, never typed. This was a literal
+                        "£28" and went stale the moment the ladder moved to
+                        £30 - caught in the same commit, so it never shipped
+                        wrong, but only by luck. The one-table rule in
+                        lib/topups.ts exists because this file is the fourth
+                        place a price has to agree. */}
                     {toppingUp ? "Redirecting…" : `Buy 1 GP review, ${topUpPrice(TOPUPS.gp1)}`}
                   </button>
                 </div>
