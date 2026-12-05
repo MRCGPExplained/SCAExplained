@@ -28,7 +28,7 @@ import {
 } from "@/lib/pricing";
 import { getMeetingUsage } from "@/lib/daily";
 import { buildConsultationLedger } from "@/lib/consultation-costs";
-import { computeCmItemStates, type CmItemStates } from "@/lib/cm-items";
+import { computeCmItemStates, type CmItemStates, type CachedSplit } from "@/lib/cm-items";
 
 const DEEPGRAM_MODEL = "nova-2-medical";
 
@@ -627,7 +627,7 @@ export async function POST(req: Request, { params }: RouteParams) {
     const { data: station } = await admin
       .from("stations")
       .select(
-        "id, title, dilemma, reason_for_consultation, pmh, medications_and_allergies, recent_notes, opening_statement, if_asked_further, only_if_asked, social_history, ice_ideas, ice_concerns, ice_expectations, question_for_doctor, data_gathering, management, skill_notes, marking_notes_data_gathering, marking_notes_clinical_management, marking_notes_relating_to_others"
+        "id, title, dilemma, reason_for_consultation, pmh, medications_and_allergies, recent_notes, opening_statement, if_asked_further, only_if_asked, social_history, ice_ideas, ice_concerns, ice_expectations, question_for_doctor, data_gathering, management, skill_notes, marking_notes_data_gathering, marking_notes_clinical_management, marking_notes_relating_to_others, management_split"
       )
       .eq("number", recording.station_number)
       .single<{
@@ -648,6 +648,7 @@ export async function POST(req: Request, { params }: RouteParams) {
         question_for_doctor: string[] | null;
         data_gathering: string[];
         management: string[];
+        management_split: CachedSplit | null;
         skill_notes: Record<string, string> | null;
         marking_notes_data_gathering: string | null;
         marking_notes_clinical_management: string | null;
@@ -1090,7 +1091,22 @@ export async function POST(req: Request, { params }: RouteParams) {
             narrowContext,
             transcriptFormatted,
             station.management,
-            gradingModel
+            gradingModel,
+            station.management_split,
+            /*
+              Stored on the station, not the recording: the split belongs to
+              the marksheet, and every candidate who sits this case while the
+              marksheet says what it says now is scored against the same one.
+            */
+            async (split) => {
+              const { error } = await admin
+                .from("stations")
+                .update({ management_split: split })
+                .eq("number", recording.station_number);
+              if (error) {
+                console.warn(`[recordings/process] could not cache split: ${error.message}`);
+              }
+            }
           );
           if (!cmItemStates) {
             console.warn("[recordings/process] cm item breakdown returned nothing");

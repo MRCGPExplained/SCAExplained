@@ -354,7 +354,30 @@ export default async function RecordingDetailPage({
   };
   const comments = {
     dg: showExaminerGrades ? rec.examiner_comment_data_gathering : rec.ai_comment_data_gathering,
-    cm: showExaminerGrades ? rec.examiner_comment_clinical_management : rec.ai_comment_clinical_management,
+    /*
+      Clinical Management prefers the chain's comment.
+
+      A GP's own words still win outright. Below that, cm_item_states.comment
+      is written from the item states, the quotes and the band — the same
+      evidence as the circles in the See details dialog — so the comment and
+      the breakdown cannot disagree.
+
+      ai_comment_clinical_management is the fallback, and it is why this
+      exists. It comes from the grading call, which has the full case context
+      and world knowledge, and on station 139 it told a candidate her driving
+      advice was "inaccurate and potentially harmful" against DVLA guidance
+      while the breakdown showed that same item green. Worse, neither was
+      right: she was never given driving advice at all, and both calls had
+      read "before you resume work" as driving.
+
+      The fallback stays for every consultation with no breakdown — all of
+      those graded before the chain existed, and any grading whose extraction
+      did not come back — because no comment at all is worse than an
+      imperfect one.
+    */
+    cm: showExaminerGrades
+      ? rec.examiner_comment_clinical_management
+      : rec.cm_item_states?.comment || rec.ai_comment_clinical_management,
     ro: showExaminerGrades ? rec.examiner_comment_relating_to_others : rec.ai_comment_relating_to_others,
   };
 

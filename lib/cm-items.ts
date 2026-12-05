@@ -25,6 +25,8 @@
   compared on real traffic rather than argued about.
 */
 
+import { createHash } from "crypto";
+
 export type ItemState = "done" | "partial" | "not_done";
 export type CmBand = "CP" | "P" | "F" | "CF";
 
@@ -361,6 +363,36 @@ export function pctFor(items: CmItem[]): number {
   return Math.round((score / items.length) * 1000) / 10;
 }
 
+export interface SplitItem {
+  index: number;
+  parts: string[];
+  isSafetyNetting: boolean;
+}
+
+export interface CachedSplit {
+  hash: string;
+  items: SplitItem[];
+  model: string;
+  computedAt: string;
+}
+
+/**
+ * Identity of a management list, for cache keying.
+ *
+ * Whitespace-normalised so a reformatting edit does not throw away a good
+ * split, but any change to the words does. The marksheet changes often and
+ * that is the point: there is deliberately no way to keep using a split of
+ * management that no longer exists.
+ */
+export function splitHash(management: string[]): string {
+  // JSON rather than a joined string: no separator to choose, and therefore
+  // no separator that could appear inside an item and collide.
+  const normalised = JSON.stringify(
+    management.map((s) => s.trim().replace(/\s+/g, " ")).filter((s) => s.length > 3)
+  );
+  return createHash("sha256").update(normalised).digest("hex").slice(0, 32);
+}
+
 /**
  * Score one consultation's Clinical Management item by item.
  *
@@ -373,19 +405,52 @@ export async function computeCmItemStates(
   stationContext: string,
   transcript: string,
   management: string[],
-  model: string
+  model: string,
+  cachedSplit?: CachedSplit | null,
+  storeSplit?: (split: CachedSplit) => Promise<void>
 ): Promise<CmItemStates | null> {
   const items = management.map((s) => s.trim()).filter((s) => s.length > 3);
   if (!items.length) return null;
 
-  const split = await call(
-    model,
-    SPLIT_SYSTEM,
-    [{ type: "text", text: "EXPECTED MANAGEMENT:\n" + items.map((s, i) => `${i + 1}. ${s}`).join("\n") }],
-    SPLIT_SCHEMA
-  );
-  const parsed = (split?.items ?? []) as { index: number; parts: string[]; isSafetyNetting: boolean }[];
-  if (parsed.length !== items.length) return null;
+  /*
+    The split is reused when it was computed from this exact management list,
+    and regenerated when it was not.
+
+    Not an optimisation. Measured three times on station 139, the same item
+    came back as 5 parts, then 3, then 5 — and 2-of-5 is below the half-way
+    mark where 2-of-3 is above it, so the item's state flipped on nothing but
+    which split the model happened to return that minute, and the band moved
+    with it. Two candidates who did identical things could be marked
+    differently. Reusing the split makes a grade a function of the
+    consultation again.
+
+    Keyed on content rather than frozen by hand, because the marksheet
+    changes often. A hand-frozen split would go stale in silence; this one
+    cannot be used at all once the words it was built from have changed.
+  */
+  const hash = splitHash(management);
+  let parsed: SplitItem[];
+
+  if (cachedSplit?.hash === hash && cachedSplit.items?.length === items.length) {
+    parsed = cachedSplit.items;
+  } else {
+    const split = await call(
+      model,
+      SPLIT_SYSTEM,
+      [{ type: "text", text: "EXPECTED MANAGEMENT:\n" + items.map((s, i) => `${i + 1}. ${s}`).join("\n") }],
+      SPLIT_SCHEMA
+    );
+    parsed = (split?.items ?? []) as SplitItem[];
+    if (parsed.length !== items.length) return null;
+    if (storeSplit) {
+      // A failed store costs determinism on the next grading, not this one.
+      try {
+        await storeSplit({ hash, items: parsed, model, computedAt: new Date().toISOString() });
+      } catch {
+        /* the next grading tries again */
+      }
+    }
+  }
 
   // Marked cacheable: identical across every per-item check below.
   const evidence: TextBlock = {
