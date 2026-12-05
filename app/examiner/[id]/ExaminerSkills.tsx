@@ -103,9 +103,10 @@ export default function ExaminerSkills({
     Gated on editCount > 0, and that is the whole safety of it: rows are
     seeded from the AI's answers above, so a save that fired on mount would
     store the model's own output as the examiner's version of it. The report
-    prefers that column once it is non-empty, and the header below would
-    start claiming "Edited by a GP" about a review nobody had touched.
-    Nothing is written until a human changes something.
+    prefers that column once it is non-empty AND the report has been sent,
+    and the header below would start claiming "Edited by a GP" about a
+    review nobody had touched. Nothing is written until a human changes
+    something.
 
     Disabled once sent, like every other input here.
   */
@@ -154,10 +155,20 @@ export default function ExaminerSkills({
               Skills Assessment
             </div>
           )}
+          {/*
+            Three states, not two, because saving is no longer the same as
+            publishing. The candidate's report serves the AI's skills until
+            sent_to_candidate_at is set, so "the candidate sees your version"
+            was false for the entire window in which a GP could read it —
+            this form is editable only before sending, so the sentence came
+            true exactly when it went read-only. `disabled` is the sent flag.
+          */}
           <p className="text-[12px] m-0 mt-1" style={{ color: "rgba(51,51,51,0.45)" }}>
-            {examinerSkills?.length
-              ? "Edited by a GP. The candidate sees your version."
-              : "As the AI answered them. Anything you change here replaces it on the report."}
+            {!examinerSkills?.length
+              ? "As the AI answered them. Anything you change here replaces it on the report."
+              : disabled
+                ? "Edited by a GP. The candidate sees your version."
+                : "Edited by a GP. The candidate still sees the AI's version until you send the report."}
           </p>
         </div>
         {/*
