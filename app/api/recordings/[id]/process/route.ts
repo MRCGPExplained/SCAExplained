@@ -624,7 +624,19 @@ export async function POST(req: Request, { params }: RouteParams) {
   // after(), which gets this route's full maxDuration independent of the
   // caller's budget, so a slow grading run can't get severed mid-flight.
   after(async () => {
-    const { data: station } = await admin
+    /*
+      The error is read, not discarded.
+
+      This select names every column the grading needs, so a column that is
+      not there yet fails the whole query: PostgREST answers 42703 and
+      supabase-js hands back data: null. Nothing here can run without the
+      station, and `station.management` further down would throw a
+      TypeError with no hint as to why - which is exactly what happened
+      when management_split was added to this list before the column
+      existed. One line of log turns a confusing crash into the sentence
+      that fixes it.
+    */
+    const { data: station, error: stationErr } = await admin
       .from("stations")
       .select(
         "id, title, dilemma, reason_for_consultation, pmh, medications_and_allergies, recent_notes, opening_statement, if_asked_further, only_if_asked, social_history, ice_ideas, ice_concerns, ice_expectations, question_for_doctor, data_gathering, management, skill_notes, marking_notes_data_gathering, marking_notes_clinical_management, marking_notes_relating_to_others, management_split"
@@ -654,6 +666,13 @@ export async function POST(req: Request, { params }: RouteParams) {
         marking_notes_clinical_management: string | null;
         marking_notes_relating_to_others: string | null;
       }>();
+
+    if (stationErr || !station) {
+      console.error(
+        `[recordings/process] station ${recording.station_number} could not be loaded: ` +
+          `${stationErr?.message ?? "no row"}. Grading cannot run without it.`
+      );
+    }
 
     // Load the pricing version once for all cost calculations in this run.
     const pricing = await getCurrentPricing(admin);
