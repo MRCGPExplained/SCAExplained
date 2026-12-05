@@ -118,6 +118,34 @@ async function run(tool: string, toolArgs: Record<string, unknown>): Promise<unk
       if (typeof outer?.result === "string") payload = outer.result;
     } catch { /* already unwrapped */ }
 
+    /*
+      A failure must not come back as a value.
+
+      When the call reaches the server but the server's own request fails,
+      JSON-RPC reports success and the failure arrives as the text payload:
+      {"error":{"name":"TypeError","message":"fetch failed"}}. There is no
+      array in it, so this used to fall through and hand the error object to
+      the caller as if it were data. _writeessentials.ts then wrote that
+      object into the rollback snapshot it had just "taken" and only noticed
+      one line later, when the thing it was about to trust turned out to
+      have no .filter. A snapshot that records nothing, taken immediately
+      before a 246-row write, is the one failure here that cannot be undone.
+
+      Guarded here rather than at each call site: a caller that has to check
+      Array.isArray before believing its own query is a caller that will
+      forget. Rows are always an array, so a top-level {error:{...}} cannot
+      be a result.
+    */
+    try {
+      const parsed = JSON.parse(payload) as unknown;
+      if (Array.isArray(parsed)) return parsed;
+      const err = (parsed as { error?: { name?: string; message?: string } } | null)?.error;
+      if (err?.message) throw new Error(`${tool}: ${err.name ? `${err.name}: ` : ""}${err.message}`);
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith(`${tool}:`)) throw e;
+      /* not JSON at all — fall through to the array scan below */
+    }
+
     try {
       const m = payload.match(/\[[\s\S]*\]/);
       return m ? JSON.parse(m[0]) : payload;
