@@ -709,6 +709,7 @@ export default async function RecordingDetailPage({
                   !!rec.cm_item_states?.items?.length && (
                     <CmSeeDetails
                       items={rec.cm_item_states.items}
+                      reason={rec.cm_item_states.reason}
                       showLimitations={!rec.sent_to_candidate_at}
                     />
                   )}
