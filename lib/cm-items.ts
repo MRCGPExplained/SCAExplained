@@ -130,25 +130,6 @@ const CHECK_SCHEMA = {
   },
 };
 
-/* Asked only of safety-netting and follow-up items, because that is the one
-   place the scheme wants specificity rather than occurrence. Still a
-   find-the-line question: name the symptoms, or it is not specific. */
-const SPECIFIC_SYSTEM = [
-  "Did the doctor name SPECIFIC things that should make this patient seek",
-  "further help, or a specific time frame for review?",
-  "",
-  "Naming symptoms, signs, or a concrete time frame is yes, and you must",
-  'quote it. "Come back if you are worried" or "we will be in touch" is not',
-  "specific and is no.",
-].join("\n");
-
-const QUOTED_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["yes", "quote"],
-  properties: { yes: { type: "boolean" }, quote: { type: "string" } },
-};
-
 const BAND_SYSTEM = [
   "You are an experienced RCGP examiner awarding the Clinical Management band",
   "for one SCA consultation.",
@@ -255,20 +236,30 @@ async function call(
 
 /*
   A part count of zero is NOT DONE whatever else is true, so an item nobody
-  touched never reads as partial credit.
+  touched never reads as partial credit. Otherwise the ratio decides, and
+  nothing else does.
 
-  A safety-netting item that happened but named nothing specific is capped at
-  PARTIAL even when most of its parts are ticked: "come back if you're
-  worried" is the thing this scheme exists to catch, and on part count alone
-  it would pass.
+  There used to be a third rule here: a safety-netting item that happened but
+  named nothing specific was capped at PARTIAL however many parts it ticked,
+  to stop "come back if you're worried" scoring as proper safety netting.
+
+  It is gone, for three reasons. The split already catches that — a netting
+  item breaks into "seek help if X", "if Y", "within N days", and a vague
+  reassurance matches none of them, which is how station 139's netting item
+  scored 0/4 without the cap's help. The cap asked a judgement of DEGREE
+  ("specific enough?") inside the layer whose whole purpose is questions of
+  fact; weighing belongs in the band pass. And it did active harm: it fired
+  on exactly one item in the only consultation it has ever run against — a
+  driving restriction the split had mislabelled as netting — and demoted a
+  part the model had correctly found 1 of 1 times.
+
+  Removing it left isSafetyNetting with no consumer. The flag is still
+  collected, because it is one boolean in a response we already pay for and
+  it answers "do fails cluster on netting items" later, from stored data
+  rather than a new sweep. Nothing reads it.
 */
-export function stateFor(
-  doneParts: number,
-  totalParts: number,
-  specificityFailed: boolean
-): ItemState {
+export function stateFor(doneParts: number, totalParts: number): ItemState {
   if (doneParts === 0) return "not_done";
-  if (specificityFailed) return "partial";
   return doneParts / totalParts > 0.5 ? "done" : "partial";
 }
 
@@ -334,16 +325,10 @@ export async function computeCmItemStates(
     if (answers.length !== p.parts.length) return null;
     const doneParts = answers.filter((a) => a.done).length;
 
-    let specificityFailed = false;
-    if (p.isSafetyNetting && doneParts > 0) {
-      const spec = await call(model, SPECIFIC_SYSTEM, [evidence], QUOTED_SCHEMA);
-      specificityFailed = spec ? spec.yes !== true : false;
-    }
-
     return {
       index: i + 1,
       text: items[i],
-      state: stateFor(doneParts, p.parts.length, specificityFailed),
+      state: stateFor(doneParts, p.parts.length),
       doneParts,
       totalParts: p.parts.length,
       isSafetyNetting: p.isSafetyNetting,
