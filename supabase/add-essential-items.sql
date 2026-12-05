@@ -6,12 +6,12 @@
 --   select column_name from information_schema.columns
 --   where table_name = 'stations' and column_name = 'essential_items';
 --
--- WHAT IT IS. Up to two 1-based indices into stations.management, naming the
--- one or two items the station is really testing. lib/cm-band.ts uses them to
--- cap the Clinical Management band: the grade is the worse of what the
--- essentials allow and what overall coverage earns. A station with anything
--- other than exactly two falls back to the model band pass, so this can be
--- rolled out one station at a time and an empty column changes nothing.
+-- WHAT IT IS. Two 1-based indices into stations.management, naming the items
+-- the station is really testing. lib/cm-band.ts uses them to set the starting
+-- point for the Clinical Management band, which weighted coverage of the whole
+-- plan then moves one step up or down. A station with anything other than
+-- exactly two falls back to the model band pass, so this rolls out one station
+-- at a time and an empty column changes nothing.
 --
 -- WHY INDICES AND NOT A PARALLEL BOOLEAN ARRAY. Both drift if the marksheet
 -- is reordered. Indices at least fail loudly - an index past the end of
@@ -48,10 +48,10 @@ comment on column stations.essential_items is
 --
 -- NOT item 2, the investigations. The closest rival, and the reason it loses
 -- is arithmetic: with ECG and driving as the pair, the real recorded
--- consultation scores both essentials done, which caps nothing, and the band
--- comes out a Clear Pass on a consultation three of five examiners failed.
--- Item 1 is partly done on that same consultation, which is what correctly
--- holds it to a Pass.
+-- consultation has both essentials fully done, which permits a step up, and
+-- 83% coverage takes it there — a Clear Pass on a consultation three of five
+-- examiners failed. Item 1 is only partly done on that same consultation,
+-- which blocks the step up and correctly holds it to a Pass.
 update stations set essential_items = array[1, 5] where number = 139;
 
 -- Check it landed, and that both indices resolve to real items.
