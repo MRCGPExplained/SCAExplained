@@ -1,0 +1,26 @@
+-- Per-item Clinical Management states (done / partial / not done), plus the
+-- band the judgement layer assigns from them and the reason it gave.
+--
+-- One jsonb column rather than several typed ones, deliberately: the shape is
+-- still being calibrated against real tester traffic, and a jsonb means that
+-- calibration never needs another ALTER TABLE on a project where DDL has to
+-- be run by hand.
+--
+-- Shape:
+--   {
+--     "items": [
+--       { "index": 1, "text": "...", "state": "done" | "partial" | "not_done",
+--         "doneParts": 2, "totalParts": 2, "isSafetyNetting": false }
+--     ],
+--     "band": "CP" | "P" | "F" | "CF",   -- the judgement layer's band
+--     "reason": "one sentence naming what decided it",
+--     "pct": 58.3,                        -- arithmetic over items, for comparison
+--     "model": "claude-sonnet-4-6",
+--     "computedAt": "2026-12-05T..."
+--   }
+--
+-- Nullable with no default: a row where this is null simply has no breakdown
+-- yet, which is the correct state for every recording graded before today and
+-- for any grading where the extraction failed.
+alter table station_recordings
+  add column if not exists cm_item_states jsonb;

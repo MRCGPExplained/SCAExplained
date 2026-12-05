@@ -15,6 +15,8 @@ import { ReportRead } from "@/app/components/ReportRead";
 import { isUnreadReport } from "@/lib/inbox";
 import { recordingRole } from "@/lib/recording-roles";
 import { TrialUpsell, TrialFeedbackAnchor } from "@/app/recordings/TrialUpsell";
+import { CmSeeDetails } from "@/app/recordings/CmSeeDetails";
+import type { CmItemStates } from "@/lib/cm-items";
 
 const NAVY = "#333333";
 
@@ -126,6 +128,7 @@ type RecordingDetail = {
   doctor_audio_path: string | null;
   patient_audio_path: string | null;
   sent_to_candidate_at: string | null;
+  cm_item_states: CmItemStates | null;
   doctor_user_id: string;
   observer_user_ids: string[] | null;
   is_trial: boolean;
@@ -619,6 +622,25 @@ export default async function RecordingDetailPage({
                 ) : (
                   <p className="text-[12px] italic" style={{ color: "rgba(51,51,51,0.3)" }}>No comment yet.</p>
                 )}
+
+                {/*
+                  Clinical Management only, and only on a fail. The other two
+                  domains have no item list to show, and on a pass there is
+                  nothing a candidate needs to go looking for.
+
+                  Null cm_item_states is every recording graded before the
+                  breakdown existed, plus any grading whose extraction did
+                  not come back — both render no link at all rather than an
+                  empty dialog.
+                */}
+                {key === "cm" &&
+                  (grades.cm === "F" || grades.cm === "CF") &&
+                  !!rec.cm_item_states?.items?.length && (
+                    <CmSeeDetails
+                      items={rec.cm_item_states.items}
+                      showLimitations={!rec.sent_to_candidate_at}
+                    />
+                  )}
               </div>
             ))}
           </div>
@@ -646,8 +668,17 @@ export default async function RecordingDetailPage({
           while saying "AI marking". Six recordings are in that state today.
           Hiding it there was the alternative and it cost more than it saved,
           because the candidate still has no report and still has the option.
+
+          Now the FALLBACK, not the main path. Where a breakdown exists these
+          same words live at the top of the See details dialog, beside the
+          circles they contextualise. This copy still renders for the
+          consultations that have no breakdown — everything graded before it
+          existed, and any grading whose extraction did not come back — so a
+          fail never arrives without the note.
         */}
-        {!rec.sent_to_candidate_at && (grades.cm === "F" || grades.cm === "CF") && (
+        {!rec.sent_to_candidate_at &&
+          (grades.cm === "F" || grades.cm === "CF") &&
+          !rec.cm_item_states?.items?.length && (
           <section
             className="rounded-2xl px-5 py-5 mb-5"
             style={{ background: "rgba(245,158,11,0.09)", border: "1px solid rgba(245,158,11,0.35)" }}

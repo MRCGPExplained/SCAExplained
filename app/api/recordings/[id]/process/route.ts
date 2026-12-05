@@ -28,6 +28,7 @@ import {
 } from "@/lib/pricing";
 import { getMeetingUsage } from "@/lib/daily";
 import { buildConsultationLedger } from "@/lib/consultation-costs";
+import { computeCmItemStates, type CmItemStates } from "@/lib/cm-items";
 
 const DEEPGRAM_MODEL = "nova-2-medical";
 
@@ -1040,6 +1041,47 @@ export async function POST(req: Request, { params }: RouteParams) {
         }
       }
 
+      /*
+        The Clinical Management breakdown, item by item. See lib/cm-items.
+
+        Runs after grading and its failure is not the grading's failure: a
+        null here means the report shows no breakdown, which is the right
+        outcome for a consultation whose extraction did not come back. The
+        grade the candidate sees has already been earned by this point and
+        must not be at the mercy of this.
+
+        Persisted, and NOT used to award anything. The judgement layer's band
+        is stored next to the states so the two can be compared on real
+        traffic, because the scheme has been measured on one consultation and
+        one is not a distribution.
+
+        Making it decide the band is deliberately not wired here. finalGrades
+        above is caseOutcome.final — the output of the case-rules layer, with
+        every floor and ceiling in station_case_rules already applied.
+        Overriding clinical_management after that point would silently bypass
+        all of them. When it does decide, it has to feed IN before the rules
+        run, not over the top of them afterwards.
+      */
+      let cmItemStates: CmItemStates | null = null;
+      if (station?.management?.length) {
+        try {
+          cmItemStates = await computeCmItemStates(
+            stationContext,
+            transcriptFormatted,
+            station.management,
+            gradingModel
+          );
+          if (!cmItemStates) {
+            console.warn("[recordings/process] cm item breakdown returned nothing");
+          }
+        } catch (e) {
+          console.warn(
+            "[recordings/process] cm item breakdown failed:",
+            e instanceof Error ? e.message : e
+          );
+        }
+      }
+
       // Save transcript + grades to DB. Status lands on "ai_graded", not the
       // examiner queue — the candidate has to explicitly Submit for GP Review
       // (which is what actually consumes one of their 20 credits) to enter it.
@@ -1110,6 +1152,28 @@ export async function POST(req: Request, { params }: RouteParams) {
       // never written. Throw so it lands in the catch and the reason is
       // recorded on the row instead of vanishing.
       if (gradeSaveErr) throw new Error(`Could not save grades: ${gradeSaveErr.message}`);
+
+      /*
+        The breakdown is written on its own, AFTER the grades are safely
+        saved, and its failure is swallowed.
+
+        It was in the update above and that was wrong: a single failed write
+        there throws, which rolls the whole run back and costs the candidate
+        a grading that had already succeeded. A missing column on a
+        deployment that landed before its migration would have done exactly
+        that to every consultation. Separating it makes the deploy order
+        stop mattering and makes the code honour what the comment above it
+        claims — this feature cannot cost anyone their grade.
+      */
+      if (cmItemStates) {
+        const { error: cmErr } = await admin
+          .from("station_recordings")
+          .update({ cm_item_states: cmItemStates })
+          .eq("id", recordingId);
+        if (cmErr) {
+          console.warn(`[recordings/process] could not save cm breakdown: ${cmErr.message}`);
+        }
+      }
 
       /*
         Spend one AI review. This is the only place the meter moves, and it
