@@ -30,26 +30,46 @@ import { recordingFilename, saveDestinationHint } from "@/lib/save-recording";
 
 const NAVY = "#1F2937";
 
+/**
+ * The dock's bar height, duplicated rather than imported.
+ *
+ * Importing it would pull StudyRoomDock — and the timer that ticks inside it —
+ * into every page that mounts this card, which is all of them. The number is
+ * a layout fact about a fixed bar; if it ever changes, this card sitting 44px
+ * too high is a cosmetic wrong, where sitting on top of the bar hides the only
+ * way out of a study room.
+ */
+const DOCK_BAR_HEIGHT = 44;
+
 export function SavedRecordingOffer() {
-  const { savableRecording, saveRecording, discardSavableRecording } = useStudyRoom();
+  const { savableRecording, saveRecording, discardSavableRecording, room } = useStudyRoom();
 
   if (!savableRecording) return null;
 
   const { onDisk, partial } = savableRecording;
+
+  /*
+    Clear of the dock. The dock is a fixed bar pinned to the bottom of every
+    page outside a station while a room is live, and its only two controls —
+    "Return to station" and the Study group toggle — sit in it. A card pinned
+    16px from the bottom lands squarely on them, so someone who had just lost a
+    recording also lost the way back to the session.
+  */
+  const bottom = room ? DOCK_BAR_HEIGHT + 12 : 16;
 
   return (
     <div
       className="fixed rounded-xl overflow-hidden flex flex-col gap-2 px-4 py-3.5"
       style={{
         right: 16,
-        bottom: 16,
+        bottom,
         width: 300,
         maxWidth: "calc(100vw - 32px)",
         // A short viewport — a laptop in landscape, a phone with the keyboard
         // up — otherwise pushes the card up over the navbar, which is the one
         // place it must not cover: Login and the case list are how someone
         // gets back to anything.
-        maxHeight: "calc(100vh - 88px)",
+        maxHeight: "calc(100vh - 100px)",
         overflowY: "auto",
         zIndex: 60,
         background: "#FFFDF4",
