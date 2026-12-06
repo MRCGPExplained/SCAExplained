@@ -71,8 +71,32 @@ export interface BackupTakeMeta {
 
 interface ChunkRecord extends BackupTakeMeta {
   key: string;
+  /** -1 marks the terminal record; 0..n are audio, in recorder order. */
   seq: number;
   data: ArrayBuffer;
+  /** Terminal record only: how many chunks the recorder actually handed us. */
+  expected?: number;
+  /** Terminal record only: how many writes failed, so a short take says why. */
+  writeFailures?: number;
+}
+
+/** What came back off the disk, and whether it is the whole consultation. */
+export interface AssembledTake {
+  blob: Blob;
+  /**
+   * The take is NOT known-complete: the recorder never reached its stop (the
+   * usual case — the tab died, which is what this store is for), a write
+   * failed, or the stored run has a hole in it.
+   */
+  partial: boolean;
+  /** Chunks recovered, and how many there should have been if we know. */
+  got: number;
+  expected: number | null;
+}
+
+/** The terminal record's key. "END" sorts after every zero-padded digit. */
+function endKey(userId: string, recordingId: string): string {
+  return `${userId}|${recordingId}|END`;
 }
 
 export function backupSupported(): boolean {
@@ -105,7 +129,27 @@ function openDb(): Promise<IDBDatabase | null> {
         store.createIndex(USER_TAKE_INDEX, ["userId", "recordingId"], { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      /*
+        Forget the handle if the connection goes.
+
+        dbPromise memoises for the life of the tab, and iOS closes IndexedDB
+        connections under memory pressure — the same condition that kills the
+        tabs this store exists to survive. Without this, one abrupt close
+        turned every later putChunk into a silent no-op for the rest of the
+        session: the take kept recording and stopped being backed up, with
+        nothing anywhere saying so. Cleared, the next call simply reopens.
+      */
+      db.onclose = () => {
+        if (dbPromise) dbPromise = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        if (dbPromise) dbPromise = null;
+      };
+      resolve(db);
+    };
     req.onerror = () => resolve(null);
     req.onblocked = () => resolve(null);
   }).catch(() => null);
@@ -134,11 +178,14 @@ function chunkKey(userId: string, recordingId: string, seq: number): string {
   return `${userId}|${recordingId}|${String(seq).padStart(6, "0")}`;
 }
 
-/** Append one recorder segment. Silent on every failure, including a full disk. */
-export async function putChunk(meta: BackupTakeMeta, seq: number, blob: Blob): Promise<void> {
+/**
+ * Append one recorder segment. Never throws — but it does REPORT, because a
+ * swallowed failure is how a six-minute file comes back looking like twelve.
+ */
+export async function putChunk(meta: BackupTakeMeta, seq: number, blob: Blob): Promise<boolean> {
   try {
     const db = await openDb();
-    if (!db) return;
+    if (!db) return false;
     const data = await blob.arrayBuffer();
     const record: ChunkRecord = {
       ...meta,
@@ -146,15 +193,59 @@ export async function putChunk(meta: BackupTakeMeta, seq: number, blob: Blob): P
       seq,
       data,
     };
-    await done(tx(db, "readwrite").put(record));
+    // done() resolves null on error rather than rejecting, so this is the
+    // only place the caller can learn a chunk did not land.
+    return (await done(tx(db, "readwrite").put(record))) !== null;
   } catch {
     /* A quota error mid-consultation must not surface. */
+    return false;
   }
 }
 
 /**
- * This user's surviving takes, newest first, as metadata only — the audio is
- * left on disk until something actually asks to assemble it.
+ * Close the take: record how many chunks there were meant to be.
+ *
+ * This is the whole completeness test. Without a stored expectation there is
+ * no way, later, to tell a consultation that ended properly from one whose tab
+ * was killed at minute six — both are a run of chunks starting at 0, and both
+ * decode and play. The grading pipeline's only completeness gate is a 15-word
+ * floor on the transcript, which catches silence, not half a consultation, so
+ * an unmarked take would be marked as though it were complete and the trainee
+ * would carry the score.
+ *
+ * Called from the recorder's own onstop, so its absence is itself the signal.
+ */
+export async function finalizeTake(
+  meta: BackupTakeMeta,
+  totalChunks: number,
+  writeFailures: number
+): Promise<void> {
+  try {
+    const db = await openDb();
+    if (!db) return;
+    const record: ChunkRecord = {
+      ...meta,
+      key: endKey(meta.userId, meta.recordingId),
+      seq: -1,
+      data: new ArrayBuffer(0),
+      expected: totalChunks,
+      writeFailures,
+    };
+    await done(tx(db, "readwrite").put(record));
+  } catch {
+    /* An unmarked take reads as partial, which is the safe direction. */
+  }
+}
+
+/**
+ * This user's surviving takes, newest first, as metadata.
+ *
+ * It returns metadata, but it does not avoid reading the audio to get there:
+ * an index getAll materialises every matching record, ArrayBuffer included.
+ * Bounded in practice (one take, a few MB) and nothing leaves the function,
+ * but the honest description matters — a reader who believed the old wording
+ * would reach for this in a loop. A cursor over the keys cannot replace it:
+ * startedAt, role and stationTitle are not in the key.
  */
 export async function listTakes(userId: string): Promise<BackupTakeMeta[]> {
   try {
@@ -187,11 +278,18 @@ export async function listTakes(userId: string): Promise<BackupTakeMeta[]> {
 }
 
 /**
- * Rebuild a take's audio. Returns null if the first chunk is missing: chunk 0
- * carries the WebM header, and without it the file decodes to nothing — far
- * better to offer no recording than one that cannot be played or transcribed.
+ * Rebuild a take's audio, and say whether it is all of it.
+ *
+ * Returns null only when the bytes are unusable: chunk 0 carries the WebM
+ * header, and without it the file decodes to nothing — far better to offer no
+ * recording than one that cannot be played or transcribed.
+ *
+ * Everything else comes back WITH a verdict rather than being withheld. A
+ * truncated consultation is still the only copy that exists and the person
+ * must be offered it; what must not happen is it being handed to support, and
+ * then to the grader, as though it were the whole thing.
  */
-export async function assemble(userId: string, recordingId: string): Promise<Blob | null> {
+export async function assemble(userId: string, recordingId: string): Promise<AssembledTake | null> {
   try {
     const db = await openDb();
     if (!db) return null;
@@ -200,11 +298,30 @@ export async function assemble(userId: string, recordingId: string): Promise<Blo
     );
     if (!rows?.length) return null;
 
-    const mine = rows.filter((r) => r.userId === userId).sort((a, b) => a.seq - b.seq);
+    const owned = rows.filter((r) => r.userId === userId);
+    const end = owned.find((r) => r.seq === -1);
+    const mine = owned.filter((r) => r.seq >= 0).sort((a, b) => a.seq - b.seq);
     if (!mine.length || mine[0].seq !== 0) return null;
 
     const blob = new Blob(mine.map((r) => r.data), { type: "audio/webm" });
-    return blob.size > 0 ? blob : null;
+    if (blob.size === 0) return null;
+
+    /*
+      Three independent ways to be short, and any one of them is enough.
+
+      No terminal record means the recorder never reached its own onstop —
+      the tab died, which is the case this store exists for and therefore the
+      normal content here. A gap in the run means a write failed in the
+      middle, which decodes into a file that plays straight past the missing
+      stretch and sounds like the room went quiet. And a run shorter than the
+      recorder said it handed over means the tail was lost.
+    */
+    const expected = end?.expected ?? null;
+    const contiguous = mine.every((r, i) => r.seq === i);
+    const partial =
+      expected === null || !contiguous || mine.length < expected || (end?.writeFailures ?? 0) > 0;
+
+    return { blob, partial, got: mine.length, expected };
   } catch {
     return null;
   }
@@ -246,9 +363,36 @@ export async function dropTake(userId: string, recordingId: string): Promise<num
   return deleteWhere((r) => r.userId === userId && r.recordingId === recordingId);
 }
 
-/** Everything of this user's EXCEPT the named take — used when a new take starts. */
-export async function dropOtherTakes(userId: string, keepRecordingId: string): Promise<number> {
-  return deleteWhere((r) => r.userId === userId && r.recordingId !== keepRecordingId);
+/**
+ * Everything of this user's except the takes named — used when a new take
+ * starts, to stop an evening's practice accumulating on someone's disk.
+ *
+ * A KEEP-SET and an age floor, not one id, and the reason is worth keeping.
+ * Every other delete path already fires on a settled take: a confirmed upload
+ * drops it, so does Save, so does Discard. So the only rows this can ever
+ * reach belong to takes that did NOT settle — which are exactly the ones worth
+ * keeping. As a single-id delete it took the disk copy of the station whose
+ * upload was still in flight, or had just failed with the offer on screen,
+ * the moment the host moved on; and with two tabs on one account it deleted a
+ * consultation that was still being recorded in the other one.
+ *
+ * The age floor covers the orderings the caller cannot know about — chiefly
+ * that second tab, since nothing in this app coordinates across tabs and the
+ * store is shared by all of them.
+ */
+export async function dropOtherTakes(
+  userId: string,
+  keepRecordingIds: string[],
+  spareYoungerThanMs: number,
+  now: number
+): Promise<number> {
+  const keep = new Set(keepRecordingIds);
+  return deleteWhere(
+    (r) =>
+      r.userId === userId &&
+      !keep.has(r.recordingId) &&
+      now - r.startedAt > spareYoungerThanMs
+  );
 }
 
 export async function dropAllForUser(userId: string): Promise<number> {
@@ -269,8 +413,22 @@ export async function dropEverything(): Promise<number> {
  * at the keyboard is not the one who recorded it and it should not be here.
  */
 export async function sweep(currentUserId: string | null, now: number): Promise<number> {
+  /*
+    Math.abs, so a clock that steps BACKWARDS still expires things. Both values
+    come from this device, so a steady offset cancels and a permanently wrong
+    clock is harmless; a backward step between recording and sweeping — NTP
+    correcting a dead-RTC boot, a dual-boot disagreement, a restored VM
+    snapshot — makes the difference negative and would otherwise leave the row
+    unexpirable for as long as the clock took to catch up. The cost of the
+    symmetric test is a worst case of about 48h instead of 24h.
+
+    Deliberately NOT a strict `startedAt > now` future check: this sweep runs
+    above the live-take early return in the provider, so a zero-tolerance test
+    would bin a running consultation's chunks mid-station.
+  */
   return deleteWhere(
-    (r) => now - r.startedAt > MAX_AGE_MS || (!!currentUserId && r.userId !== currentUserId)
+    (r) =>
+      Math.abs(now - r.startedAt) > MAX_AGE_MS || (!!currentUserId && r.userId !== currentUserId)
   );
 }
 

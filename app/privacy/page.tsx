@@ -99,9 +99,9 @@ export default function PrivacyPage() {
       <P>
         Your browser deletes it as soon as we have confirmed the recording
         reached us, and immediately if you discard it or switch the backup off.
-        If an upload never completes, the site removes the copy the next time
-        you open it, and in any case stops keeping it more than 24 hours after
-        the consultation. Because it sits on your device rather than ours, we
+        If an upload never completes, the next time you open the site it offers
+        you the copy and removes it as soon as you save or discard it, and in
+        any case it is not kept more than 24 hours after the consultation. Because it sits on your device rather than ours, we
         cannot reach it to remove it for you, and we cannot remove it from a
         browser you never open again. You can remove it yourself at any time by
         clearing this site&apos;s data in your browser settings.

@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useStudyRoom, type ReviewStage } from "./study-room/context";
 import { TranscribedDecisionModal } from "./TranscribedDecisionModal";
 import { MarkingFailedModal } from "./MarkingFailedModal";
-import { recordingFilename, saveDestinationHint } from "@/lib/save-recording";
 
 const NAVY = "#1F2937";
 const YELLOW = "#F6D44B";
@@ -167,9 +166,6 @@ export function StudyRoomPanel() {
     sendChat: sendChatMessage,
     recordingState,
     recordingError,
-    savableRecording,
-    saveRecording,
-    discardSavableRecording,
     reviewStage,
     reviewRecordingId,
     dismissReviewStage,
@@ -422,46 +418,15 @@ export function StudyRoomPanel() {
       )}
 
       {/*
-        An upload failed and this browser still has the audio.
+        The failed-upload offer is NOT here any more.
 
-        Gated on nothing but that. Not on iAmHost, because the patient is the
-        side that has failed both times and the only other control here is
-        host-only; not on recordingState or reviewStage, because both are
-        suppressed once the take is stale, and leaving the room or the host
-        moving on to the next station makes it stale — the orderings where the
-        recording survives in memory and nobody is currently being told.
+        It lived in this block until 6 Dec, below the no-room return
+        above — so it could only render while a live room existed, which
+        excluded the case the device backup exists for: a tab that died takes
+        its sessionStorage room id with it, so the recovered audio was
+        assembled and then shown to nobody. It is now SavedRecordingOffer,
+        mounted from the provider with no room guard at all.
       */}
-      {savableRecording && (
-        <div className="px-3.5 py-3 flex flex-col gap-2" style={{ background: "rgba(246,212,75,0.14)", borderBottom: "1px solid rgba(26,27,82,0.07)" }}>
-          <div className="text-[11px] font-semibold" style={{ color: NAVY }}>
-            This consultation didn&apos;t upload
-          </div>
-          <div className="text-[11px] leading-[1.5]" style={{ color: "rgba(26,27,82,0.65)" }}>
-            The recording is still in this browser, but it will be gone if you
-            close the tab. Save it now, then email it to us and we&apos;ll mark
-            the consultation by hand. {saveDestinationHint()}
-          </div>
-          <div className="text-[10px] font-mono break-all" style={{ color: "rgba(26,27,82,0.45)" }}>
-            {recordingFilename(savableRecording)}
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => { void saveRecording(); }}
-              className="text-[11px] px-2.5 py-1.5 rounded font-semibold shrink-0"
-              style={{ background: NAVY, color: "white", border: "none", cursor: "pointer" }}
-            >
-              Save the recording
-            </button>
-            <button
-              onClick={discardSavableRecording}
-              className="text-[11px] shrink-0"
-              style={{ background: "none", border: "none", color: "rgba(26,27,82,0.5)", textDecoration: "underline", cursor: "pointer" }}
-            >
-              Discard it
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Roles — anyone can set these while idle; locked once a session starts */}
       <div className="px-3.5 py-3 flex flex-col gap-2.5" style={{ background: "white", borderBottom: "1px solid rgba(26,27,82,0.07)" }}>

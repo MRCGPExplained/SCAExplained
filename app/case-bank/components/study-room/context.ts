@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 import type { StudyRoom, ChatMessage, TimerPhase } from "@/lib/case-bank-types";
-import type { SavableTake } from "@/lib/save-recording";
+import type { SavableOffer } from "@/lib/save-recording";
 
 export type RecordingState = "idle" | "starting" | "recording" | "uploading" | "done" | "error";
 
@@ -130,7 +130,7 @@ export interface StudyRoomValue {
    * the audio is still in memory and nobody is being told. This is set from
    * the upload's catch before any of that, so it survives them.
    */
-  savableRecording: SavableTake | null;
+  savableRecording: SavableOffer | null;
   /**
    * Hand the surviving audio to the person as a file: the share sheet where
    * the browser has one (the only route that works on iPad, where the

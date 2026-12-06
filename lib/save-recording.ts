@@ -32,6 +32,24 @@ export interface SavableTake {
   recordingId: string;
 }
 
+/**
+ * A take being offered back, and the two things the offer has to say about it
+ * that the filename does not.
+ *
+ * Kept separate from SavableTake because that type is the filename contract and
+ * nothing else. These two drive copy, and both were wrong before they existed:
+ * the offer told everyone their recording would be gone if they closed the tab
+ * — untrue the moment the device backup shipped, and self-refuting on a take
+ * that reached the screen BY surviving a closed tab — and a half consultation
+ * was handed over with nothing marking it short.
+ */
+export interface SavableOffer extends SavableTake {
+  /** A copy is on disk, so closing the tab does not lose it. */
+  onDisk: boolean;
+  /** Known-short, or not known-whole: the recorder never signed off on it. */
+  partial: boolean;
+}
+
 export type SaveOutcome = "saved" | "cancelled" | "empty" | "failed";
 
 /**

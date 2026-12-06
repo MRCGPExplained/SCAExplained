@@ -23,13 +23,15 @@ import type { DailyCall } from "@daily-co/daily-js";
 import type { StudyRoom, ChatMessage, TimerPhase } from "@/lib/case-bank-types";
 import { PHASE_DURATIONS, DEBRIEF_DURATION_SECONDS } from "@/lib/case-bank-types";
 import { StudyRoomDock } from "./StudyRoomDock";
+import { SavedRecordingOffer } from "./SavedRecordingOffer";
 import { createRecordingLogger } from "@/lib/recording-logger";
 import { uploadRecordingAudio } from "@/lib/upload-recording-audio";
-import { saveRecordingFile, type SavableTake } from "@/lib/save-recording";
+import { saveRecordingFile, type SavableOffer } from "@/lib/save-recording";
 import {
   backupEnabled,
   backupSupported,
   putChunk,
+  finalizeTake,
   listTakes,
   assemble,
   dropTake,
@@ -126,6 +128,15 @@ function logDrop(
  * revisiting downward once a few consultations have been transcribed at 48
  * and compared.
  */
+/**
+ * How young a take has to be for a new take's cleanup to leave it alone.
+ *
+ * A station is twelve minutes, so anything younger than fifteen could still be
+ * recording — in this tab or, with no cross-tab coordination anywhere in the
+ * app and an origin-scoped store, in another one on the same account.
+ */
+const BACKUP_SPARE_YOUNGER_THAN_MS = 15 * 60 * 1000;
+
 const AUDIO_BITS_PER_SECOND = 48000;
 
 const DAILY_JOIN_TIMEOUT_MS = 5000;
@@ -360,8 +371,25 @@ export function StudyRoomProvider({
     a second copy of the bytes.
   */
   // userId: the offer is only ever shown to the person who recorded it.
-  const savableTakeRef = useRef<(SavableTake & { chunks: Blob[]; userId: string }) | null>(null);
-  const [savableRecording, setSavableRecording] = useState<SavableTake | null>(null);
+  const savableTakeRef = useRef<(SavableOffer & { chunks: Blob[]; userId: string }) | null>(null);
+  const [savableRecording, setSavableRecording] = useState<SavableOffer | null>(null);
+  /*
+    Takes the server has deliberately destroyed.
+
+    A voice-call failure unwinds the consultation: the row is hard-deleted and
+    the credit refunded. But the recorder's onstop is a queued task that runs
+    afterwards and uploads anyway — into a 404 — and its catch then arms the
+    save offer, so "email it to us and we'll mark it by hand" rendered directly
+    under the cancellation banner, about a consultation that was unwound on
+    purpose. Support would have re-run a refunded take. Checked by id rather
+    than by a single flag because an upload can still be in flight for an
+    earlier take when a later one is cancelled.
+  */
+  const cancelledTakesRef = useRef<Set<string>>(new Set());
+  /** Did THIS take get a disk copy? Drives the offer's copy, not the policy. */
+  const takeBackedUpRef = useRef(false);
+  /** The take whose upload is in flight, so a new take does not delete it. */
+  const uploadingTakeIdRef = useRef<string | null>(null);
   /*
     When the consultation began, for the filename. Not the moment of the
     failure: those are twelve minutes apart, and the start is the one that
@@ -600,19 +628,29 @@ export function StudyRoomProvider({
       const takes = await listTakes(userId);
       if (!takes.length) return;
       const take = takes[0];
-      const blob = await assemble(userId, take.recordingId);
-      if (!blob) {
+      const found = await assemble(userId, take.recordingId);
+      if (!found) {
         // Unassemblable: the first chunk is missing, so the bytes decode to
         // nothing and there is no point offering them. Reclaim the space.
         logDrop("the first chunk was missing, so it would not decode", dropTake(userId, take.recordingId), { always: true });
         return;
       }
-      savableTakeRef.current = { ...take, chunks: [blob] };
-      setSavableRecording(take);
+      /*
+        onDisk is true by construction here — these bytes came OFF the disk.
+        partial comes from the store: a survivor usually has no terminal
+        record, because the tab died before the recorder could write one, and
+        that is precisely the take that must not be passed on as whole.
+      */
+      const offer: SavableOffer = { ...take, onDisk: true, partial: found.partial };
+      savableTakeRef.current = { ...offer, userId, chunks: [found.blob] };
+      setSavableRecording(offer);
       logStatus("recovered a recording from this device", {
         role: take.role,
         ageMinutes: Math.round((Date.now() - take.startedAt) / 60_000),
-        sizeKB: Math.round(blob.size / 1024),
+        sizeKB: Math.round(found.blob.size / 1024),
+        partial: found.partial,
+        chunks: found.got,
+        expected: found.expected,
       });
     })();
   }, [userId]);
@@ -1619,8 +1657,13 @@ export function StudyRoomProvider({
     // Recording was cancelled (voice call failed for an essential
     // participant) — everyone unwinds back to idle.
     channel.on("broadcast", { event: "recording-cancelled" }, ({ payload }) => {
-      const { reason } = payload as { reason?: string };
+      const { reason, recordingId: cancelled } = payload as { reason?: string; recordingId?: string };
       logStatus("recording-cancelled received", { reason });
+      // Same reason as the host side: this take's row is gone and its credit
+      // refunded, so the queued onstop must not upload it and the catch must
+      // not offer it back. Marked before stopLocalRecording queues that onstop.
+      const doomed = cancelled ?? latest.current.activeRecordingId;
+      if (doomed) cancelledTakesRef.current.add(doomed);
       latest.current.stopLocalRecording();
       latest.current.leaveDailyCall();
       setRecordingState("error");
@@ -2243,6 +2286,9 @@ export function StudyRoomProvider({
    */
   async function cancelRecordingDueToDailyFailure(recordingId: string, why?: string) {
     logStatus("cancelling recording", { recordingId, why: why ?? "voice call failed" });
+    // Marked before anything else, because stopLocalRecording below queues the
+    // recorder's onstop and that is what reaches uploadRecording.
+    cancelledTakesRef.current.add(recordingId);
     if (dailyRoomName) endDailyCallAction(dailyRoomName);
     const result = await cancelRecordingAction(recordingId);
     if (result.error) logError("cancelRecordingAction", result.error, { recordingId });
@@ -2260,7 +2306,10 @@ export function StudyRoomProvider({
     channelRef.current?.send({
       type: "broadcast",
       event: "recording-cancelled",
-      payload: { reason },
+      // The id, so the other side can bin its own copy of a consultation that
+      // no longer exists. Guests on an older build simply fall back to their
+      // activeRecordingId, which is this take in every ordering that matters.
+      payload: { reason, recordingId },
     });
 
     stopLocalRecording();
@@ -2376,12 +2425,29 @@ export function StudyRoomProvider({
             }
           : null;
       /*
-        One take's backup at a time. Starting station 2 drops station 1's, so
-        the store cannot accumulate consultations across an evening's practice
-        — and the person is not later offered a recording they have long since
-        stopped caring about.
+        One take's backup at a time — but not at the cost of the take that
+        actually needs one.
+
+        This used to delete everything of this user's except the new take, and
+        the only rows it could ever reach were takes that had NOT settled: a
+        confirmed upload already drops its own copy, and so do Save and
+        Discard. So it was deleting precisely the recordings worth keeping —
+        the station whose upload was still in flight, or had just failed with
+        the offer on screen, the moment the host moved on. With two tabs on one
+        account it deleted a consultation that was still being recorded.
+
+        So: spare the new take, the one uploading, the one being offered, and
+        anything younger than a station. The age floor is what covers the
+        second tab, because nothing in this app coordinates across tabs.
       */
-      if (meta) logDrop("a new take started", dropOtherTakes(meta.userId, recordingId));
+      if (meta) {
+        const keep = [recordingId, uploadingTakeIdRef.current, savableTakeRef.current?.recordingId]
+          .filter((id): id is string => !!id);
+        logDrop(
+          "a new take started",
+          dropOtherTakes(meta.userId, keep, BACKUP_SPARE_YOUNGER_THAN_MS, Date.now())
+        );
+      }
 
       // Armed or not, on the record. Without this line a session that stored
       // nothing — backup switched off, or a browser with no store at all —
@@ -2404,19 +2470,46 @@ export function StudyRoomProvider({
         sounds like the consultation simply went quiet.
       */
       let backupOff = false;
+      let writeFailures = 0;
+      takeBackedUpRef.current = !!meta;
       recorder.ondataavailable = (e) => {
         if (e.data.size === 0) return;
         audioChunksRef.current.push(e.data);
         if (meta && !backupOff && !backupEnabled()) {
           backupOff = true;
+          takeBackedUpRef.current = false;
           logStatus("recording backup switched off mid-take", { role, afterChunks: seq });
         }
         // Sequence assigned here, not inside the async write, so the ordering
         // is the recorder's and cannot be reordered by the disk.
-        if (meta && !backupOff) void putChunk(meta, seq++, e.data);
+        if (meta && !backupOff) {
+          const at = seq++;
+          void putChunk(meta, at, e.data).then((ok) => {
+            if (ok) return;
+            // Counted, not swallowed. A failed write in the middle of a take
+            // decodes into a file that plays straight past the gap, and this
+            // count is what later lets assemble() call the take partial
+            // instead of handing a short consultation on as a whole one.
+            writeFailures++;
+            if (writeFailures === 1) logError("device backup write", "a chunk did not land", { role, at });
+          });
+        }
       };
       recorder.onstop = () => {
         logStatus("local recorder stopped", { role, abandoned: abandonRecordingRef.current });
+        /*
+          Sign the take off, so a later read can tell a consultation that
+          finished from one whose tab was killed at minute six. Both are a run
+          of chunks starting at 0 and both play; without this marker there is
+          nothing to tell them apart, and the grading pipeline's only
+          completeness gate is a 15-word transcript floor, which catches
+          silence rather than half a consultation.
+
+          Above the abandon branch on purpose: signing out mid-take still
+          produced a take, and whoever recovers it should learn how long it was
+          meant to be.
+        */
+        if (meta && !backupOff) void finalizeTake(meta, seq, writeFailures);
         stream.getTracks().forEach((t) => t.stop());
         // These tracks are now ended. If this was the stream opened at room
         // entry, the ref must let go of it, or the next take would adopt a
@@ -2437,8 +2530,20 @@ export function StudyRoomProvider({
         // Held so handleLeave can wait for it rather than tearing the
         // session down mid-flight.
         uploadOwedRef.current = false;
-        pendingUploadRef.current = uploadRecording(recordingId, role).finally(() => {
+        uploadingTakeIdRef.current = recordingId;
+        pendingUploadRef.current = uploadRecording(recordingId, role, {
+          chunks: audioChunksRef.current.slice(),
+          owner: meta?.userId ?? latest.current.userId,
+          onDisk: !!meta && !backupOff,
+          startedAt: takeStartedAtRef.current ?? Date.now(),
+          stationNumber: stationNumberRef.current,
+          stationTitle:
+            stationMetaRef.current && stationMetaRef.current.number === stationNumberRef.current
+              ? stationMetaRef.current.title
+              : null,
+        }).finally(() => {
           pendingUploadRef.current = null;
+          if (uploadingTakeIdRef.current === recordingId) uploadingTakeIdRef.current = null;
         });
       };
       recorder.start(1000);
@@ -2714,12 +2819,14 @@ export function StudyRoomProvider({
       }
       savableTakeRef.current = null;
       setSavableRecording(null);
-      if (latest.current.userId) {
-        logDrop("they have the file now", dropTake(latest.current.userId, take.recordingId), {
-          always: true,
-          data: { role: take.role },
-        });
-      }
+      // take.userId, not whoever is signed in now. deleteWhere pins both the
+      // user and the recording, so the wrong id silently matches nothing and
+      // returns 0 — the UI would clear the offer while the bytes stayed put,
+      // which is the exact failure the comment below says it prevents.
+      logDrop("they have the file now", dropTake(take.userId, take.recordingId), {
+        always: true,
+        data: { role: take.role },
+      });
     }
     return outcome === "saved";
   }
@@ -2731,18 +2838,64 @@ export function StudyRoomProvider({
       // The device copy too, or "Discard it" would clear the offer and leave
       // the recording on disk to be handed back on the next visit — a button
       // that says the audio is gone when it is not.
-      if (latest.current.userId) {
-        logDrop("they discarded it", dropTake(latest.current.userId, take.recordingId), {
-          always: true,
-          data: { role: take.role },
-        });
-      }
+      logDrop("they discarded it", dropTake(take.userId, take.recordingId), {
+        always: true,
+        data: { role: take.role },
+      });
     }
     savableTakeRef.current = null;
     setSavableRecording(null);
   }
 
-  async function uploadRecording(recordingId: string, role: "doctor" | "patient") {
+  /**
+   * The take as it was when the recorder stopped.
+   *
+   * Everything here used to be read live from refs inside the catch, which is
+   * the wrong moment by construction: the catch runs after an upload that
+   * failed slowly, and nothing gates the next take on the previous one's
+   * upload. So station 1's failure built its save offer out of station 2's
+   * bytes, start time, station number and title — handing the person a
+   * playable fragment of the wrong consultation under a filename naming the
+   * wrong station, while station 1's correct bytes sat unused. Captured at
+   * onstop instead, where they still belong to this take.
+   */
+  interface TakeSnapshot {
+    chunks: Blob[];
+    owner: string | null;
+    onDisk: boolean;
+    startedAt: number;
+    stationNumber: number | null;
+    stationTitle: string | null;
+  }
+
+  async function uploadRecording(recordingId: string, role: "doctor" | "patient", snap: TakeSnapshot) {
+    /*
+      A consultation the server destroyed on purpose is not uploaded, and is
+      certainly not offered back.
+
+      A voice-call failure hard-deletes the row and refunds the credit, but
+      onstop is already queued and runs afterwards: the upload 404s and the
+      catch below arms the save offer, so the person saw "email it to us and
+      we'll mark the consultation by hand" directly beneath the banner saying
+      it had been cancelled. That contradiction is the one 40518c5 was written
+      to remove, and support would have re-run a refunded take.
+    */
+    if (cancelledTakesRef.current.has(recordingId)) {
+      cancelledTakesRef.current.delete(recordingId);
+      audioChunksRef.current = [];
+      if (savableTakeRef.current?.recordingId === recordingId) {
+        savableTakeRef.current = null;
+        setSavableRecording(null);
+      }
+      if (snap.owner) {
+        logDrop("the consultation was cancelled and unwound", dropTake(snap.owner, recordingId), {
+          always: true,
+          data: { role },
+        });
+      }
+      logStatus("skipped the upload for a cancelled consultation", { recordingId, role });
+      return;
+    }
     // Guarded, because this can run after the take it belongs to is over. The
     // recorder's onstop is a queued task, so a cancelled recording or a Leave
     // pressed mid-setup reaches here having already settled the session — and
@@ -2757,7 +2910,7 @@ export function StudyRoomProvider({
     }
     const t0 = Date.now();
     try {
-      const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+      const blob = new Blob(snap.chunks, { type: "audio/webm" });
       logStatus("upload starting", { role, sizeKB: Math.round(blob.size / 1024) });
       await uploadRecordingAudio(recordingId, role, blob);
       logDuration(`upload (${role})`, t0);
@@ -2773,8 +2926,12 @@ export function StudyRoomProvider({
         ever recorded on that machine. No test of the happy path catches it,
         because the happy path without Leave works perfectly.
       */
-      if (latest.current.userId) {
-        logDrop("the upload was confirmed", dropTake(latest.current.userId, recordingId), {
+      // snap.owner, not latest.current.userId: this runs after an await, and a
+      // sign-out, a forced token refresh or a cross-tab sign-in as someone
+      // else during the PUT leaves the live ref null or holding the wrong id —
+      // which silently matches nothing and keeps the copy forever.
+      if (snap.owner) {
+        logDrop("the upload was confirmed", dropTake(snap.owner, recordingId), {
           always: true,
           data: { role },
         });
@@ -2805,36 +2962,35 @@ export function StudyRoomProvider({
         limit the feature to the one case that already shows a banner.
       */
       /*
-        An owner is required to keep anything. The offer is shown only to the
+        Every field from the snapshot, not from the refs.
+
+        An owner is required to keep anything: the offer is shown only to the
         person who recorded it, so a take we cannot attribute is a take we
-        cannot safely hand back — and in practice there is always a userId
-        here, because recording at all required a signed-in session.
+        cannot safely hand back. In practice there is always one, because
+        recording at all required a signed-in session.
       */
-      const takeOwner = latest.current.userId;
-      if (audioChunksRef.current.length > 0 && takeOwner) {
-        /*
-          The station is captured here, not read at save time. stationTitle
-          (line ~195) is only defined while the page is still showing that
-          station, and stationNumber goes null the moment they navigate to the
-          case list — which, after a failure, they very well might. Read later,
-          the filename would lose the two fields that make it findable.
-        */
-        const meta = stationMetaRef.current;
-        const station = stationNumberRef.current;
-        const take: SavableTake = {
+      if (snap.chunks.length > 0 && snap.owner) {
+        const take: SavableOffer = {
           recordingId,
           role,
-          startedAt: takeStartedAtRef.current ?? Date.now(),
-          stationNumber: station,
-          // Same pairing rule the derived stationTitle uses above: a title is
-          // only trustworthy alongside the number it was registered with, or a
-          // take started in the frame before the page caught up gets the
-          // previous station's name baked into its filename.
-          stationTitle: meta && meta.number === station ? meta.title : null,
+          startedAt: snap.startedAt,
+          stationNumber: snap.stationNumber,
+          stationTitle: snap.stationTitle,
+          onDisk: snap.onDisk,
+          /*
+            A take that reached its own onstop is whole: the bytes in hand are
+            every chunk the recorder produced. This is the one offer path where
+            that is knowable without reading the disk back.
+          */
+          partial: false,
         };
-        savableTakeRef.current = { ...take, userId: takeOwner, chunks: audioChunksRef.current.slice() };
+        savableTakeRef.current = { ...take, userId: snap.owner, chunks: snap.chunks };
         setSavableRecording(take);
-        logStatus("upload failed — audio kept for the user to send", { role, chunks: audioChunksRef.current.length });
+        logStatus("upload failed — audio kept for the user to send", {
+          role,
+          chunks: snap.chunks.length,
+          onDisk: snap.onDisk,
+        });
       } else {
         logStatus("upload failed with nothing to keep", { role });
       }
@@ -3482,6 +3638,17 @@ export function StudyRoomProvider({
             always exitable.
           */}
           {room && stationNumber === null && <StudyRoomDock />}
+          {/*
+            Deliberately outside every guard above it.
+
+            This is the only thing in the tree that must render when there is
+            no room, no station and no session in progress — a reopened tab
+            after a crash has none of those, and that is exactly when someone
+            needs their consultation handed back. It returns null when there
+            is nothing to offer, so the cost of mounting it everywhere is one
+            context read.
+          */}
+          <SavedRecordingOffer />
         </StudyRoomValueProvider>
       </StudyRoomTimerProvider>
     </StudyRoomStatusProvider>
