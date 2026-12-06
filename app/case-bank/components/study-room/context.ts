@@ -2,6 +2,7 @@
 
 import { createContext, useContext } from "react";
 import type { StudyRoom, ChatMessage, TimerPhase } from "@/lib/case-bank-types";
+import type { SavableTake } from "@/lib/save-recording";
 
 export type RecordingState = "idle" | "starting" | "recording" | "uploading" | "done" | "error";
 
@@ -118,6 +119,27 @@ export interface StudyRoomValue {
   recordingError: string;
   /** "Try again" after a failed recording — clears the error and returns to idle. */
   clearRecordingError: () => void;
+  /**
+   * An upload failed and this browser still holds the audio, so it can be
+   * handed to the person to send to support.
+   *
+   * Deliberately NOT derived from `recordingError` or `reviewStage`. Both of
+   * those are suppressed once the take is stale, and the commonest failure
+   * orderings — the person leaves the room, or the host starts the next
+   * station — make it stale immediately. Those are precisely the cases where
+   * the audio is still in memory and nobody is being told. This is set from
+   * the upload's catch before any of that, so it survives them.
+   */
+  savableRecording: SavableTake | null;
+  /**
+   * Hand the surviving audio to the person as a file: the share sheet where
+   * the browser has one (the only route that works on iPad, where the
+   * browser's own storage is unreachable), a download otherwise. Resolves to
+   * false if they cancelled, so the offer can stay on screen.
+   */
+  saveRecording: () => Promise<boolean>;
+  /** Give up on the surviving audio and drop it. */
+  discardSavableRecording: () => void;
   /**
    * Pressing Start is now the commitment, so the "before you start" notice
    * belongs to it. Raised by the timer's Start when the run that follows will

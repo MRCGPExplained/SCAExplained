@@ -25,6 +25,7 @@ import { PHASE_DURATIONS, DEBRIEF_DURATION_SECONDS } from "@/lib/case-bank-types
 import { StudyRoomDock } from "./StudyRoomDock";
 import { createRecordingLogger } from "@/lib/recording-logger";
 import { uploadRecordingAudio } from "@/lib/upload-recording-audio";
+import { saveRecordingFile, type SavableTake } from "@/lib/save-recording";
 import { useWakeLock } from "@/lib/use-wake-lock";
 import {
   StudyRoomStatusProvider,
@@ -298,6 +299,26 @@ export function StudyRoomProvider({
    */
   const preparedStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  /*
+    A copy of the chunks of a take whose upload failed, held so the person can
+    be given the file.
+
+    A copy, and not a read of audioChunksRef, for one reason: line 2193 empties
+    that array when the next recorder starts. The host moving on to station 2
+    is the ordinary thing to do after a failure, and it would silently replace
+    the audio under any offer still on screen — handing someone a 0-byte file,
+    or worse, the wrong consultation. `slice()` is enough because the Blobs
+    themselves are immutable and already in memory; this holds references, not
+    a second copy of the bytes.
+  */
+  const savableTakeRef = useRef<(SavableTake & { chunks: Blob[] }) | null>(null);
+  const [savableRecording, setSavableRecording] = useState<SavableTake | null>(null);
+  /*
+    When the consultation began, for the filename. Not the moment of the
+    failure: those are twelve minutes apart, and the start is the one that
+    matches the person's memory of sitting down.
+  */
+  const takeStartedAtRef = useRef<number | null>(null);
   const recordingCutoffRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hostStopCutoffRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // True while startLocalRecording's async setup (getUserMedia → MediaRecorder)
@@ -2221,6 +2242,7 @@ export function StudyRoomProvider({
         });
       };
       recorder.start(1000);
+      takeStartedAtRef.current = Date.now();
       mediaRecorderRef.current = recorder;
       recorderStartingRef.current = false;
       logDuration(`local recorder ready (${role})`, t0);
@@ -2459,6 +2481,44 @@ export function StudyRoomProvider({
     }
   }
 
+  /**
+   * Give the person the audio of a take whose upload failed, as a file, by
+   * whatever route this browser offers. lib/save-recording.ts holds the routes
+   * and the filename; this only supplies the bytes and records what happened.
+   *
+   * The offer deliberately survives a cancelled save: somebody who opens the
+   * dialog and thinks better of it has not lost their recording.
+   */
+  async function saveRecording(): Promise<boolean> {
+    const take = savableTakeRef.current;
+    if (!take) return false;
+
+    const blob = new Blob(take.chunks, { type: "audio/webm" });
+    const outcome = await saveRecordingFile(blob, take);
+    logStatus("save kept recording", {
+      outcome,
+      role: take.role,
+      sizeKB: Math.round(blob.size / 1024),
+    });
+
+    // "empty" means there was never anything to hand over, so leaving the
+    // offer up would invite them to try again at nothing.
+    if (outcome === "empty") {
+      logError("saveRecording", "nothing to save", { recordingId: take.recordingId, role: take.role });
+      savableTakeRef.current = null;
+      setSavableRecording(null);
+    }
+    return outcome === "saved";
+  }
+
+  function discardSavableRecording() {
+    if (savableTakeRef.current) {
+      logStatus("kept audio discarded by the user", { role: savableTakeRef.current.role });
+    }
+    savableTakeRef.current = null;
+    setSavableRecording(null);
+  }
+
   async function uploadRecording(recordingId: string, role: "doctor" | "patient") {
     // Guarded, because this can run after the take it belongs to is over. The
     // recorder's onstop is a queued task, so a cancelled recording or a Leave
@@ -2491,6 +2551,45 @@ export function StudyRoomProvider({
       pollReviewStage(recordingId);
     } catch (err) {
       logError("upload", err, { role });
+      /*
+        Keep the audio before anything else happens, and before either of the
+        early returns below.
+
+        Both of those returns fire when the take is stale, and the two likeliest
+        orderings after a failed upload — the person has left the room, or the
+        host has started the next station — make it stale. So the paths that
+        tell the user nothing are the same paths where the recording is still
+        sitting in memory, intact. Snapshotting here is what makes the offer
+        reachable in exactly those cases; putting it below either return would
+        limit the feature to the one case that already shows a banner.
+      */
+      if (audioChunksRef.current.length > 0) {
+        /*
+          The station is captured here, not read at save time. stationTitle
+          (line ~195) is only defined while the page is still showing that
+          station, and stationNumber goes null the moment they navigate to the
+          case list — which, after a failure, they very well might. Read later,
+          the filename would lose the two fields that make it findable.
+        */
+        const meta = stationMetaRef.current;
+        const station = stationNumberRef.current;
+        const take: SavableTake = {
+          recordingId,
+          role,
+          startedAt: takeStartedAtRef.current ?? Date.now(),
+          stationNumber: station,
+          // Same pairing rule the derived stationTitle uses above: a title is
+          // only trustworthy alongside the number it was registered with, or a
+          // take started in the frame before the page caught up gets the
+          // previous station's name baked into its filename.
+          stationTitle: meta && meta.number === station ? meta.title : null,
+        };
+        savableTakeRef.current = { ...take, chunks: audioChunksRef.current.slice() };
+        setSavableRecording(take);
+        logStatus("upload failed — audio kept for the user to send", { role, chunks: audioChunksRef.current.length });
+      } else {
+        logStatus("upload failed with nothing to keep", { role });
+      }
       // The chip resolves only if it is still this take's chip — otherwise the
       // spinner it is showing would never clear. If a later take has claimed
       // it, or the room has been left, this failure is not the thing on screen
@@ -2861,6 +2960,21 @@ export function StudyRoomProvider({
     // thing that would otherwise stop a running recorder — leaving the
     // microphone live, and its indicator lit, for the rest of the tab's life.
     if (abandonRecording) abandonRecordingRef.current = true;
+    /*
+      Signing out drops any kept audio; merely leaving the room does not.
+
+      The distinction is the whole point. Leaving the room after a failed
+      upload is the ordinary thing to do, and that is exactly when the person
+      still needs the file — dropping it there would destroy the recording the
+      offer exists to rescue. Signing out is different: the next person at that
+      browser must not be handed the last one's consultation, which is the
+      shared-computer case. Same rule the recorder's onstop already applies to
+      audioChunksRef.
+    */
+    if (abandonRecording) {
+      savableTakeRef.current = null;
+      setSavableRecording(null);
+    }
     stopLocalRecording();
     // Nothing downstream should broadcast into the room being left. The channel
     // is not torn down until setRoom(null) below re-runs its effect, so a local
@@ -3042,6 +3156,9 @@ export function StudyRoomProvider({
       recordingState,
       recordingError,
       clearRecordingError: () => { setRecordingState("idle"); setRecordingError(""); },
+      savableRecording,
+      saveRecording,
+      discardSavableRecording,
       showStartWarning,
       confirmStart,
       cancelStart,
@@ -3078,7 +3195,7 @@ export function StudyRoomProvider({
       userId, displayName, initials, room, participants, connectedIds,
       doctorUserId, patientUserId, myAssignedRole, rolesReady, sessionIdle,
       rolesSaving, iAmHost, loading, joinError, messages, recordingState,
-      recordingError, myRecordingRole, activeRecordingId, dailyConnecting,
+      recordingError, savableRecording, myRecordingRole, activeRecordingId, dailyConnecting,
       callConnected, dailyReconnecting, callEnded, dailyFailed, debriefSecondsLeft, recentReportId,
       showScreenTip, dontShowScreenTip, reviewStage, reviewRecordingId, showStartWarning,
     ]
