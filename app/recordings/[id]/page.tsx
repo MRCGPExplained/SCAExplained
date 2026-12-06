@@ -14,6 +14,7 @@ import { gradeDisplay } from "@/lib/grade-display";
 import { ReportRead } from "@/app/components/ReportRead";
 import { isUnreadReport } from "@/lib/inbox";
 import { recordingRole } from "@/lib/recording-roles";
+import { isPipelineRunning } from "@/lib/recording-state";
 import { TrialUpsell, TrialFeedbackAnchor } from "@/app/recordings/TrialUpsell";
 import { CmSeeDetails } from "@/app/recordings/CmSeeDetails";
 import type { CmItemStates } from "@/lib/cm-items";
@@ -100,6 +101,10 @@ type RecordingDetail = {
   started_at: string;
   ended_at: string | null;
   status: string;
+  // Why a failed recording failed, in a sentence written for the candidate.
+  // Fetched by select("*") since the column existed; simply never declared,
+  // so the page could not show the one thing it most needed to.
+  ai_error: string | null;
   transcript_formatted: string | null;
   transcript_raw: TranscriptRaw | null;
   room_id: string | null;
@@ -636,11 +641,68 @@ export default async function RecordingDetailPage({
           </div>
         )}
 
-        {/* Still processing */}
-        {!grades.dg && rec.status === "processing" && (
+        {/*
+          Still working, or stopped for good.
+
+          This used to test `status === "processing"` alone, so the two states
+          either side of it rendered nothing at all: the page drew its header,
+          the names, and then stopped. On 6 Dec station 144 spent 33 minutes on
+          "uploading" and then failed, and for the whole of it the candidate's
+          report was a blank page. She was told nothing, and the reason she was
+          told nothing is that the page never asked.
+
+          The reason existed the entire time. The cron that swept the recording
+          up wrote it into ai_error — "The patient's audio never reached us, so
+          this consultation could not be graded. Nothing was charged for it." —
+          and /recordings printed it on the list. The one page named after the
+          recording did not read the column.
+
+          isPipelineRunning rather than another hand-written status list, per
+          lib/recording-state.ts: "uploading", "processing" and "grading" are
+          one idea, and the file's own header is about what happens when a new
+          list is written the obvious way.
+
+          The failure notice is NOT gated on !grades.dg. A re-grade can fail
+          over a report that already has grades, and in that case the candidate
+          needs both: the marks they had, and the fact that the newer attempt
+          did not land.
+        */}
+        {!grades.dg && isPipelineRunning(rec.status) && (
           <div className="rounded-2xl p-8 text-center mb-5" style={{ background: "white", border: "1px solid rgba(51,51,51,0.08)" }}>
-            <p className="text-[15px] font-semibold mb-1" style={{ color: NAVY }}>Processing your consultation…</p>
-            <p className="text-[13px]" style={{ color: "rgba(51,51,51,0.5)" }}>Usually takes 2–3 minutes. Refresh this page to check.</p>
+            {rec.status === "uploading" ? (
+              <>
+                <p className="text-[15px] font-semibold mb-1" style={{ color: NAVY }}>Waiting for the audio…</p>
+                <p className="text-[13px]" style={{ color: "rgba(51,51,51,0.5)" }}>
+                  Both sides&rsquo; recordings have to arrive before marking can start, which
+                  can take a minute or two on a slow connection. If it stays here, we check
+                  automatically and tell you what happened within half an hour.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-[15px] font-semibold mb-1" style={{ color: NAVY }}>Processing your consultation…</p>
+                <p className="text-[13px]" style={{ color: "rgba(51,51,51,0.5)" }}>Usually takes 2–3 minutes. Refresh this page to check.</p>
+              </>
+            )}
+          </div>
+        )}
+
+        {rec.status === "failed" && (
+          <div
+            className="rounded-2xl p-8 text-center mb-5"
+            style={{ background: "rgba(239,68,68,0.06)", border: "1px solid rgba(239,68,68,0.25)" }}
+          >
+            <p className="text-[15px] font-semibold mb-1" style={{ color: "#B91C1C" }}>
+              This consultation couldn&rsquo;t be graded
+            </p>
+            <p className="text-[13px]" style={{ color: "rgba(51,51,51,0.6)" }}>
+              {/* The stored sentence, which already names the cause and says
+                  whether anything was charged. A generic line only where the
+                  column is empty — an older failure, or one written before the
+                  message existed. */}
+              {rec.ai_error ??
+                "Something went wrong while processing it, and we could not recover it. Nothing was charged for it."}
+            </p>
           </div>
         )}
 
