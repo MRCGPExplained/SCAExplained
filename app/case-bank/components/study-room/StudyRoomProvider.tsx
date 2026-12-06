@@ -2601,7 +2601,16 @@ export function StudyRoomProvider({
       // that is still running and still being captured.
       if (isStaleTake(recordingId)) return;
       setRecordingState("error");
-      setRecordingError("Upload failed. Please contact support.");
+      /*
+        Just the fact when the audio survived — the save offer sits directly
+        below this line and carries the instruction, so repeating "contact
+        support" here reads as two different messages about the same failure,
+        the top one telling them to do nothing in particular. When there is
+        nothing to save, this line is all they get and has to stand alone.
+      */
+      setRecordingError(
+        savableTakeRef.current ? "Upload failed." : "Upload failed. Please contact support."
+      );
     }
   }
 
