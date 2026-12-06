@@ -359,7 +359,8 @@ export function StudyRoomProvider({
     themselves are immutable and already in memory; this holds references, not
     a second copy of the bytes.
   */
-  const savableTakeRef = useRef<(SavableTake & { chunks: Blob[] }) | null>(null);
+  // userId: the offer is only ever shown to the person who recorded it.
+  const savableTakeRef = useRef<(SavableTake & { chunks: Blob[]; userId: string }) | null>(null);
   const [savableRecording, setSavableRecording] = useState<SavableTake | null>(null);
   /*
     When the consultation began, for the filename. Not the moment of the
@@ -562,11 +563,38 @@ export function StudyRoomProvider({
     currently being recorded is not a survivor — offering it mid-station would
     put "this didn't upload" on screen over a take that is going fine.
   */
-  const backupSweptRef = useRef(false);
+  /*
+    Latched per user id, not per mount. The provider lives in the root layout
+    and both signing out and signing in are client-side navigations, so it
+    survives a change of person at the keyboard without remounting — and a
+    once-per-page-load latch meant the second trainee to sign in at a shared
+    computer was never swept at all. `sweep` is the only code that applies
+    either the drop-anyone-else's rule or MAX_AGE_MS, and `dropOtherTakes`
+    cannot stand in for it: it filters on the new user's own id, so starting a
+    take never touches the previous one's rows.
+  */
+  const backupSweptForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!userId || backupSweptRef.current) return;
-    backupSweptRef.current = true;
+    if (!userId || backupSweptForRef.current === userId) return;
+    backupSweptForRef.current = userId;
     void (async () => {
+      /*
+        An offer already in hand belongs to whoever recorded it.
+
+        Same root cause as the latch above: this component survives a change of
+        signed-in user, and the save bar is gated on nothing but
+        savableTakeRef. Without this, the bar — and the chunks behind it — were
+        still on screen for the next person at that browser, who could press
+        Save and walk off with somebody else's consultation. A sign-out clears
+        it too, but it is not the only way the user changes: a sign-in as
+        someone else in another tab reaches this one on mere tab focus, with no
+        sign-out here at all.
+      */
+      if (savableTakeRef.current && savableTakeRef.current.userId !== userId) {
+        logStatus("dropped a kept recording belonging to a different account");
+        savableTakeRef.current = null;
+        setSavableRecording(null);
+      }
       logDrop("expired or belonged to someone else", sweep(userId, Date.now()));
       if (latest.current.activeRecordingId) return;
       const takes = await listTakes(userId);
@@ -1118,20 +1146,39 @@ export function StudyRoomProvider({
    * The local half of the teardown only. The server session is already gone, so
    * there is nothing left to tell the room with.
    */
-  const hadUserRef = useRef(false);
+  /*
+    WHO was signed in, not merely whether anyone was.
+
+    The teardown needs the DEPARTING user's id, because deleting their device
+    backup is the whole shared-computer rule — and by the time it runs there is
+    nowhere left to read that id from. This effect only reaches the teardown on
+    a render where `userId` is already null (the guard above returns on every
+    render where it is set), `clearSession` is a plain function declaration
+    that closes over that same null, and `latest.current.userId` is rewritten
+    from the same null state every render.
+
+    It was a boolean until 6 Dec, which made the one delete that rule depends on
+    `if (null)` at its only call site: written, reviewed, shipped, and never
+    once executed. It is the same shape as the BYOND bug where a save read
+    through a client that Logout() had already taken away — a teardown runs
+    AFTER the thing it is about has gone, so anything it needs must be held
+    somewhere that survives the going.
+  */
+  const departingUserRef = useRef<string | null>(null);
   useEffect(() => {
     if (userId) {
-      hadUserRef.current = true;
+      departingUserRef.current = userId;
       return;
     }
-    if (!hadUserRef.current) return;
+    const departing = departingUserRef.current;
+    if (!departing) return;
     // `userId` is the browser's own auth state, not the server's guess, so a
     // null here means the session really has gone rather than that one request
     // failed to resolve it.
-    hadUserRef.current = false;
+    departingUserRef.current = null;
     logStatus("signed out — clearing study room session");
     sessionStorage.removeItem("studyRoomId");
-    clearSession({ abandonRecording: true });
+    clearSession({ abandonRecording: true, departingUserId: departing });
   }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Set once a guest has actually landed on a station in this room. Before
@@ -2342,12 +2389,31 @@ export function StudyRoomProvider({
       logStatus("recording backup armed", { role, on: !!meta, supported: backupSupported() });
 
       let seq = 0;
+      /*
+        Honour the switch mid-take, in one direction only.
+
+        `meta` is settled once above, but the preference is not: the toggle sits
+        on the station page and stays clickable for the whole twelve minutes.
+        Without re-reading it, "Turn it off" wiped the chunks written so far and
+        then quietly wrote the remaining ten minutes of the same consultation to
+        the same disk — the one case where switching it off matters at all, and
+        the opposite of what the privacy policy says happens.
+
+        One direction, because re-ticking must not resume. The missing stretch
+        would assemble into a file that plays straight through the gap and
+        sounds like the consultation simply went quiet.
+      */
+      let backupOff = false;
       recorder.ondataavailable = (e) => {
         if (e.data.size === 0) return;
         audioChunksRef.current.push(e.data);
+        if (meta && !backupOff && !backupEnabled()) {
+          backupOff = true;
+          logStatus("recording backup switched off mid-take", { role, afterChunks: seq });
+        }
         // Sequence assigned here, not inside the async write, so the ordering
         // is the recorder's and cannot be reordered by the disk.
-        if (meta) void putChunk(meta, seq++, e.data);
+        if (meta && !backupOff) void putChunk(meta, seq++, e.data);
       };
       recorder.onstop = () => {
         logStatus("local recorder stopped", { role, abandoned: abandonRecordingRef.current });
@@ -2738,7 +2804,14 @@ export function StudyRoomProvider({
         reachable in exactly those cases; putting it below either return would
         limit the feature to the one case that already shows a banner.
       */
-      if (audioChunksRef.current.length > 0) {
+      /*
+        An owner is required to keep anything. The offer is shown only to the
+        person who recorded it, so a take we cannot attribute is a take we
+        cannot safely hand back — and in practice there is always a userId
+        here, because recording at all required a signed-in session.
+      */
+      const takeOwner = latest.current.userId;
+      if (audioChunksRef.current.length > 0 && takeOwner) {
         /*
           The station is captured here, not read at save time. stationTitle
           (line ~195) is only defined while the page is still showing that
@@ -2759,7 +2832,7 @@ export function StudyRoomProvider({
           // previous station's name baked into its filename.
           stationTitle: meta && meta.number === station ? meta.title : null,
         };
-        savableTakeRef.current = { ...take, chunks: audioChunksRef.current.slice() };
+        savableTakeRef.current = { ...take, userId: takeOwner, chunks: audioChunksRef.current.slice() };
         setSavableRecording(take);
         logStatus("upload failed — audio kept for the user to send", { role, chunks: audioChunksRef.current.length });
       } else {
@@ -3139,7 +3212,10 @@ export function StudyRoomProvider({
    * whereas signing out has already destroyed the session that would carry
    * such a call.
    */
-  async function clearSession({ abandonRecording = false } = {}) {
+  async function clearSession({
+    abandonRecording = false,
+    departingUserId = null,
+  }: { abandonRecording?: boolean; departingUserId?: string | null } = {}) {
     // Before the cutoff below is disarmed, because that timeout is the last
     // thing that would otherwise stop a running recorder — leaving the
     // microphone live, and its indicator lit, for the rest of the tab's life.
@@ -3161,7 +3237,10 @@ export function StudyRoomProvider({
       // The device copy goes with it, for the same reason: this is the shared
       // practice computer, and the next person to sign in here must not be
       // offered the last one's consultation.
-      if (userId) logDrop("the session was signed out on this device", dropAllForUser(userId));
+      // departingUserId, not userId: see departingUserRef. On the sign-out
+      // path the closure's own userId is null by construction.
+      const owner = departingUserId ?? userId;
+      if (owner) logDrop("the session was signed out on this device", dropAllForUser(owner), { always: true });
     }
     stopLocalRecording();
     // Nothing downstream should broadcast into the room being left. The channel
