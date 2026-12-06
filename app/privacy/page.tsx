@@ -9,7 +9,7 @@ export default function PrivacyPage() {
   return (
     <ContentPage
       title="Privacy Policy"
-      subtitle="Last updated: 30 June 2026"
+      subtitle="Last updated: 6 December 2026"
     >
       <P>
         This policy explains what personal data SCA Focus collects, why,
@@ -65,12 +65,21 @@ export default function PrivacyPage() {
         profile or track individual users.
       </P>
 
-      <H3>Cookies</H3>
+      <H3>Cookies and storage on your device</H3>
       <P>
         This site does not use advertising, analytics, or tracking cookies. The
-        only cookies set are those required for the website to function
-        (e.g. session state during the checkout flow). No consent banner is
-        required for strictly necessary cookies under UK law.
+        only cookies we set are the ones the site needs in order to work: your
+        login session, and session state during the checkout flow.
+      </P>
+      <P>
+        We also keep small amounts of information in your browser&apos;s own
+        storage so the site can remember where you were, such as the case you
+        last opened, which tab you had open on it, and whether you are in a
+        study room. None of it is used to profile or track you, none of it is
+        shared with anyone, and you can clear all of it at any time from your
+        browser&apos;s site-data settings. No consent banner is required for
+        storage that is strictly necessary to provide the service you have
+        asked us for.
       </P>
 
       <Divider />
@@ -83,13 +92,14 @@ export default function PrivacyPage() {
       </P>
       <P>
         Audio recordings of your practice consultations, and any spoken feedback
-        a GP reviewer records on them, are kept while your access is live and
-        for three months after it ends, after which they are permanently
-        deleted. Nothing is deleted less than three months after it was
-        recorded. We keep the transcript, the AI assessment and your
-        reviewer&apos;s written feedback for up to two years from the date of
-        submission, so your reports remain readable after the audio itself has
-        gone.
+        a GP reviewer records on them, are kept on our systems while your access
+        is live and for three months after it ends, after which they are
+        permanently deleted. Unless you choose to discard a consultation, in
+        which case its audio is deleted straight away, nothing we hold is
+        deleted less than three months after it was recorded. We keep the
+        transcript, the AI assessment and your reviewer&apos;s written feedback
+        for up to two years from the date of submission, so your reports remain
+        readable after the audio itself has gone.
       </P>
 
       <Divider />
@@ -119,6 +129,29 @@ export default function PrivacyPage() {
           do not share your personal data with Zoom; your name and email are
           not transmitted to Zoom by us.
         </LI>
+        <LI>
+          <strong>Daily.co</strong>: carries the live voice call between the two
+          of you while a practice consultation is running, so that you can hear
+          each other. It is not the copy we keep; the recording is made in your
+          own browser and uploaded to us separately.
+        </LI>
+        <LI>
+          <strong>Deepgram</strong>: turns the audio of your practice
+          consultations, and a GP reviewer&apos;s spoken feedback, into a
+          transcript. The audio itself is sent to Deepgram for this purpose.
+          (Some test features use <strong>ElevenLabs</strong> for the same
+          purpose.)
+        </LI>
+        <LI>
+          <strong>Anthropic</strong>: produces the AI assessment of your
+          consultation. The transcript is sent to Anthropic for this purpose.
+          The audio is not.
+        </LI>
+        <LI>
+          <strong>Bunny</strong>: delivers the course and model-consultation
+          videos you watch. Your browser contacts Bunny directly to stream
+          them, so Bunny sees your IP address.
+        </LI>
       </UL>
       <P>
         We do not sell, rent, or share your personal data with third parties
@@ -138,7 +171,11 @@ export default function PrivacyPage() {
         </LI>
         <LI>
           <strong>Erasure</strong>: ask us to delete your data, where we have
-          no overriding legal obligation to retain it.
+          no overriding legal obligation to retain it. We can delete everything
+          on our systems. Anything your own browser is holding sits on your
+          device rather than ours, so we cannot reach it for you &mdash; you can
+          clear it yourself at any time from your browser&apos;s site-data
+          settings.
         </LI>
         <LI>
           <strong>Restriction</strong>: ask us to limit how we process your

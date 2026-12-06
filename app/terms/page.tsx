@@ -9,7 +9,7 @@ export default function TermsPage() {
   return (
     <ContentPage
       title="Terms & Conditions"
-      subtitle="Last updated: 26 October 2026"
+      subtitle="Last updated: 6 December 2026"
     >
       <P>
         These terms govern your use of the SCA Focus website
@@ -104,9 +104,11 @@ export default function TermsPage() {
       </P>
       <P>
         Audio recordings of your consultations, including any spoken feedback
-        recorded by a GP reviewer, are kept while your access is live and for
-        three months after it ends, after which they are permanently deleted.
-        Nothing is deleted less than three months after it was recorded.
+        recorded by a GP reviewer, are kept on our systems while your access is
+        live and for three months after it ends, after which they are
+        permanently deleted. Unless you choose to discard a consultation, in
+        which case its audio is deleted straight away, nothing we hold is
+        deleted less than three months after it was recorded.
         Transcripts, AI grades and your reviewer&apos;s written feedback are
         retained for up to 2 years from the date of submission, so your reports
         stay readable after the audio has gone.
