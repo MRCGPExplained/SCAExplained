@@ -28,6 +28,7 @@ import { uploadRecordingAudio } from "@/lib/upload-recording-audio";
 import { saveRecordingFile, type SavableTake } from "@/lib/save-recording";
 import {
   backupEnabled,
+  backupSupported,
   putChunk,
   listTakes,
   assemble,
@@ -54,6 +55,42 @@ const { logStatus, logError, logDuration, setLogContext } = (() => {
   const l = createRecordingLogger("study-room");
   return { ...l, setLogContext: l.setContext };
 })();
+
+/**
+ * Report what a device-backup deletion actually removed.
+ *
+ * The backup is the one part of the recording chain nobody can see. It is
+ * written to a store on someone else's machine and deleted by code running in
+ * their tab, so "is it really being cleaned up?" is otherwise only answerable
+ * by having DevTools open on the right computer at the right second — which
+ * means, in practice, never, and least of all on the day a trainee asks.
+ *
+ * So the deletes report their own count. Each returns how many chunks it
+ * removed, and the pair of lines — armed, then cleared N — is the proof that
+ * the copy is gone, visible in the recording log for every real session.
+ *
+ * The event name starts with "recording" deliberately: worthKeeping() in the
+ * logger drops statuses that match none of its prefixes, and a line about the
+ * backup would have been filtered out before it reached the table.
+ *
+ * Housekeeping deletes are quiet when they removed nothing, or the per-mount
+ * sweep would file a row saying so on every case page anybody ever opens.
+ */
+function logDrop(
+  why: string,
+  p: Promise<number>,
+  opts?: { always?: boolean; data?: Record<string, unknown> }
+) {
+  void p
+    .then((chunks) => {
+      if (chunks > 0 || opts?.always) {
+        logStatus("recording backup cleared", { why, chunks, ...opts?.data });
+      }
+    })
+    .catch(() => {
+      /* The store never rejects, and a logger must not be the thing that does. */
+    });
+}
 
 /**
  * What a consultation track is recorded at.
@@ -530,7 +567,7 @@ export function StudyRoomProvider({
     if (!userId || backupSweptRef.current) return;
     backupSweptRef.current = true;
     void (async () => {
-      await sweep(userId, Date.now());
+      logDrop("expired or belonged to someone else", sweep(userId, Date.now()));
       if (latest.current.activeRecordingId) return;
       const takes = await listTakes(userId);
       if (!takes.length) return;
@@ -539,7 +576,7 @@ export function StudyRoomProvider({
       if (!blob) {
         // Unassemblable: the first chunk is missing, so the bytes decode to
         // nothing and there is no point offering them. Reclaim the space.
-        await dropTake(userId, take.recordingId);
+        logDrop("the first chunk was missing, so it would not decode", dropTake(userId, take.recordingId), { always: true });
         return;
       }
       savableTakeRef.current = { ...take, chunks: [blob] };
@@ -2297,7 +2334,12 @@ export function StudyRoomProvider({
         — and the person is not later offered a recording they have long since
         stopped caring about.
       */
-      if (meta) void dropOtherTakes(meta.userId, recordingId);
+      if (meta) logDrop("a new take started", dropOtherTakes(meta.userId, recordingId));
+
+      // Armed or not, on the record. Without this line a session that stored
+      // nothing — backup switched off, or a browser with no store at all —
+      // is indistinguishable in the log from one that stored and cleaned up.
+      logStatus("recording backup armed", { role, on: !!meta, supported: backupSupported() });
 
       let seq = 0;
       recorder.ondataavailable = (e) => {
@@ -2606,7 +2648,12 @@ export function StudyRoomProvider({
       }
       savableTakeRef.current = null;
       setSavableRecording(null);
-      if (latest.current.userId) void dropTake(latest.current.userId, take.recordingId);
+      if (latest.current.userId) {
+        logDrop("they have the file now", dropTake(latest.current.userId, take.recordingId), {
+          always: true,
+          data: { role: take.role },
+        });
+      }
     }
     return outcome === "saved";
   }
@@ -2618,7 +2665,12 @@ export function StudyRoomProvider({
       // The device copy too, or "Discard it" would clear the offer and leave
       // the recording on disk to be handed back on the next visit — a button
       // that says the audio is gone when it is not.
-      if (latest.current.userId) void dropTake(latest.current.userId, take.recordingId);
+      if (latest.current.userId) {
+        logDrop("they discarded it", dropTake(latest.current.userId, take.recordingId), {
+          always: true,
+          data: { role: take.role },
+        });
+      }
     }
     savableTakeRef.current = null;
     setSavableRecording(null);
@@ -2655,7 +2707,12 @@ export function StudyRoomProvider({
         ever recorded on that machine. No test of the happy path catches it,
         because the happy path without Leave works perfectly.
       */
-      if (latest.current.userId) void dropTake(latest.current.userId, recordingId);
+      if (latest.current.userId) {
+        logDrop("the upload was confirmed", dropTake(latest.current.userId, recordingId), {
+          always: true,
+          data: { role },
+        });
+      }
       // The upload outlives its take: it can still be in flight when the next
       // one starts, or when the room is left altogether. Neither the reset nor
       // the poll belongs to anyone but this take — a poll started after a
@@ -3104,7 +3161,7 @@ export function StudyRoomProvider({
       // The device copy goes with it, for the same reason: this is the shared
       // practice computer, and the next person to sign in here must not be
       // offered the last one's consultation.
-      if (userId) void dropAllForUser(userId);
+      if (userId) logDrop("the session was signed out on this device", dropAllForUser(userId));
     }
     stopLocalRecording();
     // Nothing downstream should broadcast into the room being left. The channel

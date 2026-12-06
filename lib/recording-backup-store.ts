@@ -210,15 +210,15 @@ export async function assemble(userId: string, recordingId: string): Promise<Blo
   }
 }
 
-async function deleteWhere(predicate: (r: ChunkRecord) => boolean): Promise<void> {
+async function deleteWhere(predicate: (r: ChunkRecord) => boolean): Promise<number> {
   try {
     const db = await openDb();
-    if (!db) return;
+    if (!db) return 0;
     const rows = await done<ChunkRecord[]>(tx(db, "readonly").getAll() as IDBRequest<ChunkRecord[]>);
-    if (!rows?.length) return;
+    if (!rows?.length) return 0;
 
     const doomed = rows.filter(predicate).map((r) => r.key);
-    if (!doomed.length) return;
+    if (!doomed.length) return 0;
 
     /*
       A fresh transaction, because the read one auto-committed the moment its
@@ -235,27 +235,29 @@ async function deleteWhere(predicate: (r: ChunkRecord) => boolean): Promise<void
       t.onerror = () => resolve();
       t.onabort = () => resolve();
     });
+    return doomed.length;
   } catch {
     /* Deletion is best effort; the age sweep is the backstop. */
+    return 0;
   }
 }
 
-export async function dropTake(userId: string, recordingId: string): Promise<void> {
-  await deleteWhere((r) => r.userId === userId && r.recordingId === recordingId);
+export async function dropTake(userId: string, recordingId: string): Promise<number> {
+  return deleteWhere((r) => r.userId === userId && r.recordingId === recordingId);
 }
 
 /** Everything of this user's EXCEPT the named take — used when a new take starts. */
-export async function dropOtherTakes(userId: string, keepRecordingId: string): Promise<void> {
-  await deleteWhere((r) => r.userId === userId && r.recordingId !== keepRecordingId);
+export async function dropOtherTakes(userId: string, keepRecordingId: string): Promise<number> {
+  return deleteWhere((r) => r.userId === userId && r.recordingId !== keepRecordingId);
 }
 
-export async function dropAllForUser(userId: string): Promise<void> {
-  await deleteWhere((r) => r.userId === userId);
+export async function dropAllForUser(userId: string): Promise<number> {
+  return deleteWhere((r) => r.userId === userId);
 }
 
 /** Switching the backup off, or signing out: nothing of anyone's is kept. */
-export async function dropEverything(): Promise<void> {
-  await deleteWhere(() => true);
+export async function dropEverything(): Promise<number> {
+  return deleteWhere(() => true);
 }
 
 /**
@@ -266,8 +268,8 @@ export async function dropEverything(): Promise<void> {
  * clock: if this browser is holding a take for a different account, the person
  * at the keyboard is not the one who recorded it and it should not be here.
  */
-export async function sweep(currentUserId: string | null, now: number): Promise<void> {
-  await deleteWhere(
+export async function sweep(currentUserId: string | null, now: number): Promise<number> {
+  return deleteWhere(
     (r) => now - r.startedAt > MAX_AGE_MS || (!!currentUserId && r.userId !== currentUserId)
   );
 }

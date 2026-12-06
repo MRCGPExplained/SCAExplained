@@ -72,11 +72,10 @@ export function BackupAudioToggle() {
             Keep the backup on?
           </div>
           <div className="text-[10px] leading-[1.5]" style={{ color: "rgba(26,27,82,0.6)" }}>
-            If an upload ever fails, this backup is the only copy of your
-            consultation &mdash; without it there is nothing to recover and
-            nothing we can mark. It holds only your own microphone, it never
-            leaves your device unless you send it to us, and it is deleted as
-            soon as a recording uploads.
+            In the rare occurrence that a web upload ever fails, this backup is
+            the only copy of your consultation. Without it, there is nothing to
+            recover the consultation from. It never leaves your device unless
+            you send it to us, and it is deleted as soon as a recording uploads.
           </div>
           <div className="flex items-center gap-2">
             <button
