@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { CandidateStation } from "@/lib/case-bank-types";
 import { StudyRoomPanel } from "./StudyRoom";
+import { BackupAudioToggle } from "./BackupAudioToggle";
 import { TrialCoach } from "./TrialCoach";
 import { StudyRoomTimer } from "./study-room/StudyRoomTimer";
 import { useStudyRoomStatus } from "./study-room/context";
@@ -732,6 +733,13 @@ export function StationPageClient({
 
             <div style={{ display: showRoom ? undefined : "none" }}>
               <StudyRoomPanel />
+              {/*
+                Under the panel, because that is where recording is arranged
+                and this is a setting about the recording. Hidden with the
+                panel for the same reason: on a page where nobody is setting
+                up a consultation it is a line of text about nothing.
+              */}
+              <BackupAudioToggle />
             </div>
             {/* Renders nothing unless this is a free-trial room. */}
             <TrialCoach />

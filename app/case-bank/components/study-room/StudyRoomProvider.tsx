@@ -26,6 +26,17 @@ import { StudyRoomDock } from "./StudyRoomDock";
 import { createRecordingLogger } from "@/lib/recording-logger";
 import { uploadRecordingAudio } from "@/lib/upload-recording-audio";
 import { saveRecordingFile, type SavableTake } from "@/lib/save-recording";
+import {
+  backupEnabled,
+  putChunk,
+  listTakes,
+  assemble,
+  dropTake,
+  dropOtherTakes,
+  dropAllForUser,
+  sweep,
+  type BackupTakeMeta,
+} from "@/lib/recording-backup-store";
 import { useWakeLock } from "@/lib/use-wake-lock";
 import {
   StudyRoomStatusProvider,
@@ -499,6 +510,47 @@ export function StudyRoomProvider({
       recordingState === "uploading" ||
       debriefSecondsLeft !== null
   );
+
+  /*
+    On arrival: expire old device backups, drop anyone else's, and offer back
+    anything of this user's that survived.
+
+    This is the whole point of the store — the tab that recorded it is gone, so
+    this is the first moment any of our code has run since. It deliberately
+    does NOT re-upload: the recovery is a conversation, so a survivor is handed
+    to exactly the same save offer the live failure path uses, and the person
+    decides whether to send it or bin it.
+
+    Guarded on there being no live take, because a backup for the consultation
+    currently being recorded is not a survivor — offering it mid-station would
+    put "this didn't upload" on screen over a take that is going fine.
+  */
+  const backupSweptRef = useRef(false);
+  useEffect(() => {
+    if (!userId || backupSweptRef.current) return;
+    backupSweptRef.current = true;
+    void (async () => {
+      await sweep(userId, Date.now());
+      if (latest.current.activeRecordingId) return;
+      const takes = await listTakes(userId);
+      if (!takes.length) return;
+      const take = takes[0];
+      const blob = await assemble(userId, take.recordingId);
+      if (!blob) {
+        // Unassemblable: the first chunk is missing, so the bytes decode to
+        // nothing and there is no point offering them. Reclaim the space.
+        await dropTake(userId, take.recordingId);
+        return;
+      }
+      savableTakeRef.current = { ...take, chunks: [blob] };
+      setSavableRecording(take);
+      logStatus("recovered a recording from this device", {
+        role: take.role,
+        ageMinutes: Math.round((Date.now() - take.startedAt) / 60_000),
+        sizeKB: Math.round(blob.size / 1024),
+      });
+    })();
+  }, [userId]);
 
   /**
    * Roles are locked while a session is actually under way — the clock running,
@@ -2212,8 +2264,48 @@ export function StudyRoomProvider({
         : "audio/webm";
       const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: AUDIO_BITS_PER_SECOND });
       audioChunksRef.current = [];
+
+      /*
+        The on-device backup of this take.
+
+        Decided once, here, rather than read per chunk: a preference that
+        flipped mid-consultation would leave half a recording on disk, which
+        assembles into a file that plays for six minutes and looks complete.
+
+        The metadata is captured now for the same reason the failure path
+        captures it — stationTitle is only valid while the page is still
+        showing that station, and by the time a survivor is read back on some
+        later visit the page is long gone.
+      */
+      const meta: BackupTakeMeta | null =
+        backupEnabled() && latest.current.userId
+          ? {
+              userId: latest.current.userId,
+              recordingId,
+              role,
+              startedAt: Date.now(),
+              stationNumber: stationNumberRef.current,
+              stationTitle:
+                stationMetaRef.current && stationMetaRef.current.number === stationNumberRef.current
+                  ? stationMetaRef.current.title
+                  : null,
+            }
+          : null;
+      /*
+        One take's backup at a time. Starting station 2 drops station 1's, so
+        the store cannot accumulate consultations across an evening's practice
+        — and the person is not later offered a recording they have long since
+        stopped caring about.
+      */
+      if (meta) void dropOtherTakes(meta.userId, recordingId);
+
+      let seq = 0;
       recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+        if (e.data.size === 0) return;
+        audioChunksRef.current.push(e.data);
+        // Sequence assigned here, not inside the async write, so the ordering
+        // is the recorder's and cannot be reordered by the disk.
+        if (meta) void putChunk(meta, seq++, e.data);
       };
       recorder.onstop = () => {
         logStatus("local recorder stopped", { role, abandoned: abandonRecordingRef.current });
@@ -2501,19 +2593,32 @@ export function StudyRoomProvider({
       sizeKB: Math.round(blob.size / 1024),
     });
 
-    // "empty" means there was never anything to hand over, so leaving the
-    // offer up would invite them to try again at nothing.
-    if (outcome === "empty") {
-      logError("saveRecording", "nothing to save", { recordingId: take.recordingId, role: take.role });
+    /*
+      "saved" means they have the file, so the device copy has served its
+      purpose and goes. "empty" means there was never anything to hand over,
+      and leaving the offer up would invite them to try again at nothing.
+      "cancelled" keeps everything: somebody who opened the dialog and thought
+      better of it has not given up their recording.
+    */
+    if (outcome === "saved" || outcome === "empty") {
+      if (outcome === "empty") {
+        logError("saveRecording", "nothing to save", { recordingId: take.recordingId, role: take.role });
+      }
       savableTakeRef.current = null;
       setSavableRecording(null);
+      if (latest.current.userId) void dropTake(latest.current.userId, take.recordingId);
     }
     return outcome === "saved";
   }
 
   function discardSavableRecording() {
-    if (savableTakeRef.current) {
-      logStatus("kept audio discarded by the user", { role: savableTakeRef.current.role });
+    const take = savableTakeRef.current;
+    if (take) {
+      logStatus("kept audio discarded by the user", { role: take.role });
+      // The device copy too, or "Discard it" would clear the offer and leave
+      // the recording on disk to be handed back on the next visit — a button
+      // that says the audio is gone when it is not.
+      if (latest.current.userId) void dropTake(latest.current.userId, take.recordingId);
     }
     savableTakeRef.current = null;
     setSavableRecording(null);
@@ -2538,6 +2643,19 @@ export function StudyRoomProvider({
       logStatus("upload starting", { role, sizeKB: Math.round(blob.size / 1024) });
       await uploadRecordingAudio(recordingId, role, blob);
       logDuration(`upload (${role})`, t0);
+      /*
+        The upload is confirmed, so the device copy has done its job and goes
+        now — above the isStaleTake return below, not after it.
+
+        That return fires on the commonest successful exit there is: "Leave &
+        Stop Recording" waits for the upload and then clears the session, which
+        nulls activeRecordingId and makes every take stale. A delete written
+        below it would simply never run on that path, and the backup would stop
+        being a buffer and become a permanent archive of every consultation
+        ever recorded on that machine. No test of the happy path catches it,
+        because the happy path without Leave works perfectly.
+      */
+      if (latest.current.userId) void dropTake(latest.current.userId, recordingId);
       // The upload outlives its take: it can still be in flight when the next
       // one starts, or when the room is left altogether. Neither the reset nor
       // the poll belongs to anyone but this take — a poll started after a
@@ -2983,6 +3101,10 @@ export function StudyRoomProvider({
     if (abandonRecording) {
       savableTakeRef.current = null;
       setSavableRecording(null);
+      // The device copy goes with it, for the same reason: this is the shared
+      // practice computer, and the next person to sign in here must not be
+      // offered the last one's consultation.
+      if (userId) void dropAllForUser(userId);
     }
     stopLocalRecording();
     // Nothing downstream should broadcast into the room being left. The channel

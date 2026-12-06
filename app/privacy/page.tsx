@@ -82,6 +82,31 @@ export default function PrivacyPage() {
         asked us for.
       </P>
 
+      <H3>Your consultation audio while it is being recorded</H3>
+      <P>
+        While you record a practice consultation, your browser keeps the audio
+        from your own microphone on your own device as it is captured. This is
+        what lets a recording survive a tab that closes, a laptop that sleeps,
+        or a connection that drops part-way through the upload. Without it, a
+        consultation interrupted at the wrong moment is simply lost. You can
+        turn it off next to the study group panel on any case page.
+      </P>
+      <P>
+        That copy holds your own microphone only. It is stored under a random
+        reference with no name or email address attached, and it is never sent
+        anywhere unless you choose to send it to us.
+      </P>
+      <P>
+        Your browser deletes it as soon as we have confirmed the recording
+        reached us, and immediately if you discard it or switch the backup off.
+        If an upload never completes, the site removes the copy the next time
+        you open it, and in any case stops keeping it more than 24 hours after
+        the consultation. Because it sits on your device rather than ours, we
+        cannot reach it to remove it for you, and we cannot remove it from a
+        browser you never open again. You can remove it yourself at any time by
+        clearing this site&apos;s data in your browser settings.
+      </P>
+
       <Divider />
       <H2>How long we keep your data</H2>
       <P>
@@ -96,7 +121,9 @@ export default function PrivacyPage() {
         is live and for three months after it ends, after which they are
         permanently deleted. Unless you choose to discard a consultation, in
         which case its audio is deleted straight away, nothing we hold is
-        deleted less than three months after it was recorded. We keep the
+        deleted less than three months after it was recorded. The only other
+        copy is the short-lived one your own browser holds while a recording is
+        being made and uploaded, described above. We keep the
         transcript, the AI assessment and your reviewer&apos;s written feedback
         for up to two years from the date of submission, so your reports remain
         readable after the audio itself has gone.
