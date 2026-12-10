@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, type ReactNode, type CSSProperties } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { useRouter } from "next/navigation";
 import { updateStationFieldAction, type EditableField as EditableFieldName } from "../inline-edit-actions";
 
@@ -89,9 +89,146 @@ function SaveCancelRow({
   );
 }
 
+/**
+ * One row of a list field: a bullet, the text, and a way to remove it.
+ *
+ * A textarea rather than an input because these are not short. A management
+ * item regularly runs to forty words — the safety-net line on most stations
+ * is a paragraph — and an input would show one scrolling line of it with the
+ * rest off the right-hand edge, which is how an author ends up editing the
+ * wrong item. It grows to fit instead, via rows, so the whole item is on
+ * screen while it is being changed.
+ */
+function BulletRow({
+  text,
+  index,
+  focus,
+  onChange,
+  onRemove,
+  onSplit,
+  onBackspaceEmpty,
+}: {
+  text: string;
+  index: number;
+  /** This row was just created, so it should take the caret. */
+  focus: boolean;
+  onChange: (next: string) => void;
+  onRemove: () => void;
+  onSplit: (before: string, after: string) => void;
+  onBackspaceEmpty: () => void;
+}) {
+  /*
+    Sized from the rendered text, not guessed from its length.
+
+    A character count cannot know where the words wrap: at 64 characters a
+    row the one-line items here were each given two rows and sat in a box
+    half of which was empty, while a long item that happened to wrap early
+    was given too few. Measuring scrollHeight asks the browser what it
+    actually took, which is the only thing that knows the font and the width.
+  */
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // Collapse first: scrollHeight never shrinks below the current height.
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text]);
+
+  /*
+    A row that has just been created takes the caret.
+
+    Without it "+ Add item" produced an empty row and left the focus on the
+    button, so the next thing typed went nowhere — and Enter, which splits an
+    item in two, left the author typing into the half they had just moved
+    away from. Caret to the start, because a split puts the remainder of the
+    sentence in this row and the author is continuing in front of it.
+  */
+  useEffect(() => {
+    if (!focus) return;
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(0, 0);
+  }, [focus]);
+
+  return (
+    <div className="flex items-start gap-2 group/row">
+      <span
+        className="shrink-0 text-[12px] font-semibold tabular-nums select-none"
+        style={{ color: "rgba(26,27,82,0.35)", paddingTop: 7, minWidth: 16, textAlign: "right" }}
+      >
+        {index + 1}.
+      </span>
+      <textarea
+        ref={ref}
+        value={text}
+        rows={1}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          /*
+            Enter splits at the caret instead of putting a newline inside an
+            item. One item per line is the storage format — parseLines and
+            gradedItems both split on it — so a newline typed into a row
+            would silently become two items on save, numbered differently
+            from what the author was looking at. Splitting here makes that
+            visible as it happens.
+
+            Shift+Enter is caught too, and deliberately gets no escape hatch.
+            A row allowed to hold a line break would look like one item right
+            up until it was saved as two — and the essential-criteria ticks
+            are positional, so an item quietly becoming two renumbers every
+            item after it and moves what those ticks point at.
+          */
+          if (e.key === "Enter") {
+            e.preventDefault();
+            const el = e.currentTarget;
+            const at = el.selectionStart ?? text.length;
+            onSplit(text.slice(0, at), text.slice(at));
+            return;
+          }
+          // Backspace at the very start of an empty row removes it, which is
+          // how every list editor behaves and saves reaching for the ×.
+          if (e.key === "Backspace" && text === "") {
+            e.preventDefault();
+            onBackspaceEmpty();
+          }
+        }}
+        className="w-full px-2 py-1.5 rounded-md border border-black/10 text-[13.5px] bg-white outline-none focus:border-blue-500 transition resize-none leading-[1.5]"
+        // overflow hidden because the height IS the content height: left to
+        // scroll, every row renders a scrollbar for the one pixel that
+        // border-box rounding leaves over.
+        style={{ color: "#1a1a1a", overflow: "hidden", boxSizing: "border-box" }}
+      />
+      <button
+        type="button"
+        onClick={onRemove}
+        title="Remove this item"
+        className="shrink-0 opacity-0 group-hover/row:opacity-100 focus:opacity-100 transition"
+        style={{
+          background: "none",
+          border: "none",
+          color: "rgba(0,0,0,0.35)",
+          cursor: "pointer",
+          fontSize: 15,
+          lineHeight: 1,
+          padding: "6px 2px",
+        }}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 // ── Text / one-per-line field ────────────────────────────────────────────────
 // `value` is a plain string for a "text" field, or a string[] for a "lines"
-// field (edited one item per line, exactly like the admin form's ArrayField).
+// field. A "lines" field is edited as a numbered list of rows rather than as
+// one textarea of newline-separated text: these lists are the marksheet and
+// the brief, their items are long, and picking the third one out of a block
+// of wrapped prose is guesswork. The numbers are the same ones the essential
+// criteria tickboxes use in the station editor, so an author can see at a
+// glance which item is which.
 
 export function EditableField({
   field,
@@ -108,11 +245,96 @@ export function EditableField({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [lines, setLines] = useState<string[]>([]);
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
 
   if (!isAdmin) return <>{children}</>;
 
   const isLines = Array.isArray(value);
   const raw = isLines ? value.join("\n") : value;
+
+  const open = () => {
+    setDraft(isLines ? "" : value);
+    setLines(isLines ? [...value] : []);
+    setFocusIndex(null);
+    setEditing(true);
+  };
+
+  const save = async (payload: string) => {
+    setSaving(true);
+    setErrorMsg(null);
+    const res = await updateStationFieldAction(stationId, field, payload);
+    setSaving(false);
+    if (res.error) {
+      setErrorMsg(res.error);
+      return;
+    }
+    setEditing(false);
+    router.refresh();
+  };
+
+  if (editing && isLines) {
+    return (
+      <div className="flex flex-col gap-2 rounded-lg p-2.5" style={editorBoxStyle}>
+        {errorMsg && <p className="text-[12px] text-red-600 m-0">{errorMsg}</p>}
+
+        <div className="flex flex-col gap-1.5">
+          {lines.map((text, i) => (
+            <BulletRow
+              key={i}
+              index={i}
+              text={text}
+              focus={focusIndex === i}
+              onChange={(next) => setLines(lines.map((l, idx) => (idx === i ? next : l)))}
+              onRemove={() => setLines(lines.filter((_, idx) => idx !== i))}
+              onSplit={(before, after) => {
+                setLines([...lines.slice(0, i), before, after, ...lines.slice(i + 1)]);
+                setFocusIndex(i + 1);
+              }}
+              onBackspaceEmpty={() => setLines(lines.filter((_, idx) => idx !== i))}
+            />
+          ))}
+          {lines.length === 0 && (
+            <p className="text-[12px] text-black/40 m-0 py-1">No items yet.</p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              setLines([...lines, ""]);
+              setFocusIndex(lines.length);
+            }}
+            className="px-2.5 py-1 rounded-md text-[12px] font-semibold"
+            style={{ background: "rgba(0,0,0,0.06)", border: "none", cursor: "pointer" }}
+          >
+            + Add item
+          </button>
+          <span className="text-[11px]" style={{ color: "rgba(0,0,0,0.35)" }}>
+            Enter starts a new item
+          </span>
+        </div>
+
+        <SaveCancelRow
+          saving={saving}
+          onCancel={() => {
+            setEditing(false);
+            setErrorMsg(null);
+          }}
+          /*
+            Joined back to newline-separated text, because that is what the
+            action parses and what the admin form's textarea submits. The
+            editor's shape is a presentation choice; the two doors into this
+            column must keep writing the same thing. Blank rows are dropped
+            server-side by the same filter either way, so an author who adds a
+            row and changes their mind loses nothing.
+          */
+          onSave={() => void save(lines.join("\n"))}
+        />
+      </div>
+    );
+  }
 
   if (editing) {
     return (
@@ -122,7 +344,7 @@ export function EditableField({
           autoFocus
           defaultValue={raw}
           onChange={(e) => setDraft(e.target.value)}
-          rows={isLines ? Math.max(4, raw.split("\n").length + 1) : 4}
+          rows={4}
           className="w-full px-2.5 py-2 rounded-md border border-black/10 text-[14px] bg-white outline-none focus:border-blue-500 transition"
           style={{ color: "#1a1a1a" }}
         />
@@ -132,18 +354,7 @@ export function EditableField({
             setEditing(false);
             setErrorMsg(null);
           }}
-          onSave={async () => {
-            setSaving(true);
-            setErrorMsg(null);
-            const res = await updateStationFieldAction(stationId, field, draft || raw);
-            setSaving(false);
-            if (res.error) {
-              setErrorMsg(res.error);
-              return;
-            }
-            setEditing(false);
-            router.refresh();
-          }}
+          onSave={() => void save(draft || raw)}
         />
       </div>
     );
@@ -152,7 +363,7 @@ export function EditableField({
   return (
     <div className="group relative">
       {children}
-      <PencilButton onClick={() => setEditing(true)} />
+      <PencilButton onClick={open} />
     </div>
   );
 }
