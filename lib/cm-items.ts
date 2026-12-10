@@ -519,6 +519,46 @@ export function splitHash(management: string[]): string {
   return createHash("sha256").update(normalised).digest("hex").slice(0, 32);
 }
 
+/** The same normalisation splitHash applies, so the two cannot disagree. */
+const normalise = (s: string) => s.replace(/\s+/g, " ");
+
+/**
+ * Did an edit leave the ticked essentials pointing at what was ticked?
+ *
+ * The hash binds the essentials to the WHOLE marksheet, which is the right
+ * default for the admin form: there the author is looking at the tickboxes
+ * while they edit, so releasing on any change costs one glance to re-confirm.
+ * The case-page pencil has no tickboxes in it, so the same strictness left no
+ * way at all to re-arm them from there — the warning said "save to re-confirm"
+ * and the only save to hand could not do it.
+ *
+ * This is the narrower question that door can answer honestly: are the items
+ * the author actually chose still, word for word, at the positions they chose?
+ * If they are, nothing anybody picked has moved and the binding can carry
+ * forward. If one of them was reworded, deleted, or shifted by an insertion
+ * above it, it cannot — that is exactly the case the binding exists for, and
+ * no amount of convenience is worth re-arming a band cap against an item the
+ * author never looked at again.
+ *
+ * Indices are 1-based into gradedItems, matching lib/cm-band.ts.
+ */
+export function essentialsSurviveEdit(
+  before: string[],
+  after: string[],
+  essentials: number[] | null | undefined
+): boolean {
+  if (!essentials?.length) return false;
+  const oldItems = gradedItems(before);
+  const newItems = gradedItems(after);
+  return essentials.every((n) => {
+    const oldText = oldItems[n - 1];
+    const newText = newItems[n - 1];
+    // Out of range on either side: the item the tick named is not there.
+    if (oldText === undefined || newText === undefined) return false;
+    return normalise(oldText) === normalise(newText);
+  });
+}
+
 /**
  * Score one consultation's Clinical Management item by item.
  *

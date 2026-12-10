@@ -247,6 +247,17 @@ export function EditableField({
   const [draft, setDraft] = useState("");
   const [lines, setLines] = useState<string[]>([]);
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
+  /*
+    Kept after the editor closes, unlike the error.
+
+    It reports something the save did BESIDE what was asked — releasing the
+    essential-criteria ticks — and the author has already moved on by the time
+    it is true. Shown over the field they just edited until they dismiss it,
+    because the alternative is what happened before: the consequence appearing
+    only on a different page, phrased as an instruction the page they were on
+    could not carry out.
+  */
+  const [notice, setNotice] = useState<string | null>(null);
 
   if (!isAdmin) return <>{children}</>;
 
@@ -269,6 +280,7 @@ export function EditableField({
       setErrorMsg(res.error);
       return;
     }
+    setNotice(res.notice ?? null);
     setEditing(false);
     router.refresh();
   };
@@ -362,6 +374,22 @@ export function EditableField({
 
   return (
     <div className="group relative">
+      {notice && (
+        <div
+          className="mb-2 rounded-md px-2.5 py-2 text-[11.5px] leading-[1.5] flex items-start gap-2"
+          style={{ background: "rgba(245,158,11,0.12)", color: "#92400E" }}
+        >
+          <span className="flex-1">{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            title="Dismiss"
+            style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", fontSize: 14, lineHeight: 1 }}
+          >
+            ×
+          </button>
+        </div>
+      )}
       {children}
       <PencilButton onClick={open} />
     </div>
