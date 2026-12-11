@@ -414,7 +414,7 @@ export function StationListClient({
                 outline: "none",
               }}
             >
-              {(SUBJECTS as readonly string[]).map((s) => (
+              {["All", ...SUBJECTS].map((s) => (
                 <option key={s} value={s} style={{ background: "white", color: NAVY }}>
                   {s === "All"
                     ? `All subjects (${stations.length})`

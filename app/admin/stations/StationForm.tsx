@@ -2,7 +2,7 @@
 
 import { useActionState, useState, useRef, useEffect } from "react";
 import Link from "next/link";
-import type { Station, QAPair } from "@/lib/case-bank-types";
+import { SUBJECTS, type Station, type QAPair } from "@/lib/case-bank-types";
 import { gradedItems } from "@/lib/cm-band";
 import { AudioRecordUpload } from "@/app/components/AudioRecordUpload";
 import {
@@ -36,20 +36,10 @@ function hostnameOf(value: string): string {
   }
 }
 
-const SUBJECTS = [
-  "Cardiovascular",
-  "Respiratory",
-  "Mental Health",
-  "Musculoskeletal",
-  "Gastroenterology",
-  "Women's Health",
-  "Paediatrics",
-  "Dermatology",
-  "Neurology",
-  "Endocrine",
-  "Renal",
-  "Multimorbidity",
-];
+// Subjects come from lib/case-bank-types. This file used to keep its own copy,
+// and the two drifted: the case bank filtered on one list while the admin form
+// validated against another, and a station could be filed under something that
+// neither of them carried.
 
 function Field({
   label,
@@ -349,6 +339,26 @@ export function StationForm({
    *  is client-side and node crypto is not. */
   essentialsStale?: boolean;
 }) {
+  /*
+    The station's own subject is always offered, even when SUBJECTS has stopped
+    carrying it.
+
+    Without this, a station filed under something the list does not know shows
+    "Choose…" with nothing selected — and because the control is `required`,
+    the browser cancels the submit, focuses it, and scrolls the page to it. No
+    request, no error banner, nothing to read: the save just appears to do
+    nothing. That is precisely what 173 of the 246 stations did.
+
+    Fixing the list fixes today. This fixes the failure mode, which is the part
+    that will happen again: the next subject added by hand in the database, or
+    the next rename, strands its stations the same way. Here it degrades to an
+    extra option instead of a form that cannot be submitted and will not say why.
+  */
+  const subjectOptions =
+    station?.subject && !(SUBJECTS as readonly string[]).includes(station.subject)
+      ? [station.subject, ...SUBJECTS]
+      : [...SUBJECTS];
+
   const action = station ? updateStationAction : createStationAction;
   const [state, formAction, pending] = useActionState(action, {} as { error?: string });
 
@@ -534,7 +544,7 @@ export function StationForm({
               className="w-full px-3 py-2 rounded-lg border border-navy/15 text-[13.5px] text-navy bg-[#F3F2FB] outline-none"
             >
               <option value="">Choose…</option>
-              {SUBJECTS.map((s) => (
+              {subjectOptions.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>

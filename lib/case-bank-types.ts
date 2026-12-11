@@ -262,33 +262,45 @@ export const PHASE_DURATIONS: Record<TimerPhase, number> = {
 */
 export const DEBRIEF_DURATION_SECONDS = 8 * 60;
 
+/*
+  The subjects stations are actually filed under.
+
+  This list had drifted into fiction. It carried the original seed taxonomy —
+  Cardiovascular, Musculoskeletal, Renal, Multimorbidity — while the bank had
+  been authored under a different and larger one, and nothing reconciled the
+  two. 173 of 246 stations had a subject no list in the codebase knew about.
+
+  That was not cosmetic. The case-bank filter offered seven subjects matching
+  no station and omitted twelve covering 70% of the bank, and the admin form
+  (which kept its OWN copy of the same stale list) rendered a `required`
+  select with nothing selected for those stations, so the browser silently
+  refused to submit and every one of them was unsaveable.
+
+  "All" is not a subject and is no longer in here. It is a filter affordance;
+  the filter prepends it.
+
+  Alphabetical, case-insensitively, because a filter dropdown is scanned by
+  eye. Keep it in step with what is in the column:
+    select subject, count(*) from stations group by 1 order by 1;
+*/
 export const SUBJECTS = [
-  "All",
-  "Cardiovascular",
-  "Respiratory",
-  "Mental Health",
-  "Musculoskeletal",
-  "Gastroenterology",
-  "Women's Health",
-  "Paediatrics",
+  "Cardiology",
   "Dermatology",
+  "Elderly Medicine & Palliative Care",
+  "Endocrine & Nephrology",
+  "ENT & Eye",
+  "Ethics",
+  "Gastroenterology & Haematology",
+  "General Practice",
+  "Genetics",
+  "Gynaecology & Women's Health",
+  "Men's Health",
+  "Mental Health",
   "Neurology",
-  "Endocrine",
-  "Renal",
-  "Multimorbidity",
+  "Paediatrics",
+  "Respiratory",
+  "Rheumatology & Musculoskeletal",
+  "Travel Health & Infectious Disease",
 ] as const;
 
-export const SUBJECT_COLORS: Record<string, { bg: string; text: string }> = {
-  Cardiovascular: { bg: "rgba(239,68,68,0.09)", text: "#B91C1C" },
-  Respiratory: { bg: "rgba(59,130,246,0.09)", text: "#1D4ED8" },
-  "Mental Health": { bg: "rgba(139,92,246,0.09)", text: "#6D28D9" },
-  Musculoskeletal: { bg: "rgba(245,158,11,0.09)", text: "#B45309" },
-  Gastroenterology: { bg: "rgba(16,185,129,0.09)", text: "#065F46" },
-  "Women's Health": { bg: "rgba(236,72,153,0.09)", text: "#9D174D" },
-  Paediatrics: { bg: "rgba(14,165,233,0.09)", text: "#0369A1" },
-  Dermatology: { bg: "rgba(234,179,8,0.09)", text: "#854D0E" },
-  Neurology: { bg: "rgba(99,102,241,0.09)", text: "#3730A3" },
-  Endocrine: { bg: "rgba(20,184,166,0.09)", text: "#0F766E" },
-  Renal: { bg: "rgba(168,85,247,0.09)", text: "#7E22CE" },
-  Multimorbidity: { bg: "rgba(107,114,128,0.09)", text: "#374151" },
-};
+
