@@ -19,9 +19,26 @@
  * in full. Same as the retention module — this is a scope override, not a
  * different kind of deletion.
  *
- * DELIBERATELY NOT INCLUDED, though they are November or older:
+ * THE BOUNDARY IS THE BITRATE CHANGE, NOT A CALENDAR MONTH.
+ *
+ * 0a97c4c set AUDIO_BITS_PER_SECOND to 48000 on 17 Nov 2026. Measured across
+ * the recordings still in the bucket, that worked and then some: 127.3 kbps a
+ * side before it, 40.8 after — Opus VBR running under its own target on
+ * speech. 11 MB a side became 3.5 MB for the same twelve minutes.
+ *
+ * So the bucket is not evenly distributed and deleting by month would not
+ * have known that. 47 recordings from before the change hold 989 MB; the 57
+ * made since hold 365 MB. Cutting at the change frees 929 MB from 42 rows —
+ * 106 MB less than cutting at 1 December would have — and in exchange leaves
+ * 14 of the November examiner backlog alive, because those were recorded
+ * after the fix and are small enough not to be worth taking.
+ *
+ * DELIBERATELY NOT INCLUDED:
+ *   - anything recorded on or after 17 Nov. The whole December backlog and
+ *     the late-November part of the examiner queue keep their audio and stay
+ *     markable. They are 365 MB between them; the problem is not there.
  *   - status 'reviewing' (2 recordings, 46 MB) — an examiner is mid-review and
- *     may want to listen again before sending. 4% of the problem; not worth it.
+ *     may want to listen again before sending. 5% of the problem; not worth it.
  *   - status 'transcribed' (2, 0.8 MB) — not yet AI graded. No space in it.
  *   - status 'failed' (1, 13 MB) — HAS NO TRANSCRIPT. Its audio is the only
  *     record that consultation ever happened. The transcript guard below
@@ -48,7 +65,9 @@ import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-const BEFORE = "2026-12-01"; // November and older
+// The commit that set 48 kbps. Everything before it is ~3x the size per
+// minute, which is why the cut is here and not at a month boundary.
+const BEFORE = "2026-11-17";
 const STATUSES = ["sent", "pending_examiner"];
 const BUCKET = "consultation-recordings";
 const PATHS_PER_CALL = 100; // same batch size as lib/audio-retention.ts
@@ -56,13 +75,14 @@ const PATHS_PER_CALL = 100; // same batch size as lib/audio-retention.ts
 /*
   The count agreed with the user, and a hard stop if reality has moved.
 
-  Measured at 57 before this was written. If a tester records something new,
-  an examiner marks one of the 41, or a status changes between then and the
-  run, the set this script would delete is no longer the set that was agreed
-  to. For a deletion with no undo, stopping to be re-read is the right
-  response to that — not quietly deleting a different number of things.
+  Measured at 42 before this was written: 15 already sent, 27 that have sat
+  waiting for an examiner. If a tester records something new, an examiner
+  marks one of the 27, or a status changes between then and the run, the set
+  this script would delete is no longer the set that was agreed to. For a
+  deletion with no undo, stopping to be re-read is the right response to that
+  — not quietly deleting a different number of things.
 */
-const EXPECTED = 57;
+const EXPECTED = 42;
 
 const confirm = process.argv.includes("--confirm");
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
