@@ -62,3 +62,6 @@ backups/
 # history, and the harnesses importing them already broke a deploy.
 _fixture*.ts
 _sweep*.md
+
+# Run artifacts from one-off scripts
+scripts/one-off/manifest-*.json
